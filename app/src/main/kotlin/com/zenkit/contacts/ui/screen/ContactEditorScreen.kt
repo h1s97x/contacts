@@ -446,7 +446,10 @@ fun ContactEditorScreen(editor: EditorUiState, viewModel: ContactsViewModel) {
                         dividerColor = palette.hairline,
                     ),
                 ) {
-                    DatePicker(state = state, showModeToggle = false)
+                    // 对话框内容运行在独立的 Dialog 窗口中，会拿到系统语言的 LocalContext，这里再包一层中文上下文
+                    SimplifiedChineseLocale {
+                        DatePicker(state = state, showModeToggle = false)
+                    }
                 }
             }
         }
