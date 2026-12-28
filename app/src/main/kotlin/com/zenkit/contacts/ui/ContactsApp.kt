@@ -158,9 +158,9 @@ fun ContactsApp(viewModel: ContactsViewModel) {
                             }
                             else -> fadeIn(tween(200)) togetherWith fadeOut(tween(160))
                         }
-                        // 退场层（详情 / 编辑弹层）保持在进场层之上
+                        // 返回列表时详情留在上层向右滑出；其余情况（进入详情、编辑弹层进出）新页 / 弹层在上层
                         transform.apply {
-                            targetContentZIndex = if (initialState == AppRoute.EDITOR || targetState == AppRoute.LIST) -1f else 1f
+                            targetContentZIndex = if (targetState == AppRoute.LIST && initialState == AppRoute.DETAIL) -1f else 1f
                         }
                     },
                     label = "appRoute",
@@ -185,8 +185,8 @@ fun ContactsApp(viewModel: ContactsViewModel) {
             Snackbar(
                 snackbarData = data,
                 shape = RoundedCornerShape(18.dp),
-                containerColor = palette.text,
-                contentColor = palette.surface,
+                containerColor = if (palette.isDark) palette.surfaceAlt else palette.text,
+                contentColor = if (palette.isDark) palette.text else palette.surface,
                 actionColor = palette.accent,
                 dismissActionContentColor = palette.muted,
             )

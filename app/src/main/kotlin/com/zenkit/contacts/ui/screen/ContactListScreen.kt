@@ -1153,8 +1153,8 @@ private fun AlphabetIndexBar(
     val currentHaptics by rememberUpdatedState(haptics)
     val letters = remember { ('A'..'Z').map { it.toString() } + "#" }
     var activeKey by remember { mutableStateOf<String?>(null) }
+    // 手指离开后气泡淡出期间仍显示最后一个字母；lastActive 只写进手势回调，不在组合期改状态
     var lastActive by remember { mutableStateOf("A") }
-    if (activeKey != null) lastActive = activeKey!!
 
     Box(modifier = modifier) {
         Column(
@@ -1172,6 +1172,7 @@ private fun AlphabetIndexBar(
                         val down = awaitFirstDown(requireUnconsumed = false)
                         var current = keyAt(down.position.y)
                         activeKey = current
+                        lastActive = current
                         currentHaptics.select()
                         currentOnSelect(current)
                         down.consume()
@@ -1180,6 +1181,7 @@ private fun AlphabetIndexBar(
                             if (next != current) {
                                 current = next
                                 activeKey = next
+                                lastActive = next
                                 currentHaptics.select()
                                 currentOnSelect(next)
                             }
