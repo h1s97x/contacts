@@ -1,5 +1,6 @@
 package com.zenkit.contacts.ui.screen
 
+import android.content.res.Configuration
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.Spring
@@ -48,6 +49,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberDatePickerState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
@@ -57,6 +59,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
@@ -76,6 +81,7 @@ import com.zenkit.contacts.ui.components.rememberContactsHaptics
 import com.zenkit.contacts.ui.theme.ContactsShapes
 import com.zenkit.contacts.ui.theme.LocalContactsPalette
 import java.time.LocalDate
+import java.util.Locale
 
 private enum class DateField { BIRTHDAY, ANNIVERSARY }
 
@@ -388,61 +394,86 @@ fun ContactEditorScreen(editor: EditorUiState, viewModel: ContactsViewModel) {
             DateField.BIRTHDAY -> draft.birthday
             DateField.ANNIVERSARY -> draft.anniversary
         }
-        key(target) {
-            val state = rememberDatePickerState(
-                initialSelectedDateMillis = initial?.let { ContactDates.toPickerMillis(it) },
-            )
-            DatePickerDialog(
-                onDismissRequest = { pickerTarget = null },
-                shape = RoundedCornerShape(28.dp),
-                confirmButton = {
-                    TextButton(
-                        onClick = {
-                            val picked = state.selectedDateMillis?.let { ContactDates.fromPickerMillis(it) }
-                            if (picked != null) {
-                                // 原来只记月日（无年份）时保持不记年份
-                                val keepNoYear = initial != null && initial.year == null
-                                val result = if (keepNoYear) picked.copy(year = null) else picked
-                                when (target) {
-                                    DateField.BIRTHDAY -> viewModel.setBirthday(result)
-                                    DateField.ANNIVERSARY -> viewModel.setAnniversary(result)
+        SimplifiedChineseLocale {
+            key(target) {
+                val state = rememberDatePickerState(
+                    initialSelectedDateMillis = initial?.let { ContactDates.toPickerMillis(it) },
+                )
+                DatePickerDialog(
+                    onDismissRequest = { pickerTarget = null },
+                    shape = RoundedCornerShape(28.dp),
+                    confirmButton = {
+                        TextButton(
+                            onClick = {
+                                val picked = state.selectedDateMillis?.let { ContactDates.fromPickerMillis(it) }
+                                if (picked != null) {
+                                    // 原来只记月日（无年份）时保持不记年份
+                                    val keepNoYear = initial != null && initial.year == null
+                                    val result = if (keepNoYear) picked.copy(year = null) else picked
+                                    when (target) {
+                                        DateField.BIRTHDAY -> viewModel.setBirthday(result)
+                                        DateField.ANNIVERSARY -> viewModel.setAnniversary(result)
+                                    }
                                 }
-                            }
-                            haptics.confirm()
-                            pickerTarget = null
-                        },
-                    ) {
-                        Text("确定", color = palette.onAccentSoft, style = MaterialTheme.typography.labelLarge)
-                    }
-                },
-                dismissButton = {
-                    TextButton(onClick = { pickerTarget = null }) {
-                        Text("取消", color = palette.muted, style = MaterialTheme.typography.labelLarge)
-                    }
-                },
-                colors = DatePickerDefaults.colors(
-                    containerColor = palette.surface,
-                    titleContentColor = palette.muted,
-                    headlineContentColor = palette.text,
-                    weekdayContentColor = palette.muted,
-                    subheadContentColor = palette.muted,
-                    navigationContentColor = palette.text,
-                    yearContentColor = palette.text,
-                    currentYearContentColor = palette.onAccentSoft,
-                    selectedYearContainerColor = palette.accent,
-                    selectedYearContentColor = palette.onAccent,
-                    dayContentColor = palette.text,
-                    selectedDayContainerColor = palette.accent,
-                    selectedDayContentColor = palette.onAccent,
-                    todayDateBorderColor = palette.accent,
-                    todayContentColor = palette.onAccentSoft,
-                    dividerColor = palette.hairline,
-                ),
-            ) {
-                DatePicker(state = state, showModeToggle = false)
+                                haptics.confirm()
+                                pickerTarget = null
+                            },
+                        ) {
+                            Text("确定", color = palette.onAccentSoft, style = MaterialTheme.typography.labelLarge)
+                        }
+                    },
+                    dismissButton = {
+                        TextButton(onClick = { pickerTarget = null }) {
+                            Text("取消", color = palette.muted, style = MaterialTheme.typography.labelLarge)
+                        }
+                    },
+                    colors = DatePickerDefaults.colors(
+                        containerColor = palette.surface,
+                        titleContentColor = palette.muted,
+                        headlineContentColor = palette.text,
+                        weekdayContentColor = palette.muted,
+                        subheadContentColor = palette.muted,
+                        navigationContentColor = palette.text,
+                        yearContentColor = palette.text,
+                        currentYearContentColor = palette.onAccentSoft,
+                        selectedYearContainerColor = palette.accent,
+                        selectedYearContentColor = palette.onAccent,
+                        dayContentColor = palette.text,
+                        selectedDayContainerColor = palette.accent,
+                        selectedDayContentColor = palette.onAccent,
+                        todayDateBorderColor = palette.accent,
+                        todayContentColor = palette.onAccentSoft,
+                        dividerColor = palette.hairline,
+                    ),
+                ) {
+                    DatePicker(state = state, showModeToggle = false)
+                }
             }
         }
     }
+}
+
+/**
+ * Material3 日期选择器的标题、月份、星期等文案跟随系统语言。
+ * 应用其余界面均为中文，这里固定按简体中文提供上下文，避免英文系统下中英混排。
+ */
+@Composable
+private fun SimplifiedChineseLocale(content: @Composable () -> Unit) {
+    val baseContext = LocalContext.current
+    val configuration = remember(baseContext) {
+        Configuration(baseContext.resources.configuration).apply {
+            setLocale(Locale.SIMPLIFIED_CHINESE)
+        }
+    }
+    val localizedContext = remember(baseContext, configuration) {
+        baseContext.createConfigurationContext(configuration)
+    }
+    CompositionLocalProvider(
+        LocalContext provides localizedContext,
+        LocalConfiguration provides configuration,
+        LocalResources provides localizedContext.resources,
+        content = content,
+    )
 }
 
 @Composable
