@@ -28,16 +28,19 @@ data class ContactsPalette(
     val accentSoft: Color,
     val onAccentSoft: Color,
     val danger: Color,
+    val onDanger: Color,
     val dangerSoft: Color,
     val hairline: Color,
     val scrim: Color,
+    val shimmerBase: Color,
+    val shimmerHighlight: Color,
 )
 
 fun lightContactsPalette(): ContactsPalette = ContactsPalette(
     isDark = false,
     background = ZenKitColors.LightBackground,
     surface = ZenKitColors.LightSurface,
-    surfaceAlt = Color(0xFFF5F5F6),
+    surfaceAlt = Color(0xFFF3F4F5),
     text = ZenKitColors.LightText,
     muted = ZenKitColors.LightMuted,
     accent = ZenKitColors.Accent,
@@ -45,9 +48,12 @@ fun lightContactsPalette(): ContactsPalette = ContactsPalette(
     accentSoft = Color(0xFFFFF0E2),
     onAccentSoft = Color(0xFFA54E00),
     danger = Color(0xFFD9483F),
+    onDanger = Color.White,
     dangerSoft = Color(0xFFFCE8E6),
     hairline = Color(0x14000000),
     scrim = Color(0x66000000),
+    shimmerBase = Color(0xFFE7E8EA),
+    shimmerHighlight = Color(0xFFF8F8F9),
 )
 
 fun darkContactsPalette(): ContactsPalette = ContactsPalette(
@@ -62,42 +68,55 @@ fun darkContactsPalette(): ContactsPalette = ContactsPalette(
     accentSoft = Color(0xFF3D2A1B),
     onAccentSoft = Color(0xFFFFB26B),
     danger = Color(0xFFFF6B61),
+    onDanger = Color(0xFF1D1D1D),
     dangerSoft = Color(0xFF3D2321),
     hairline = Color(0x1AFFFFFF),
     scrim = Color(0x99000000),
+    shimmerBase = Color(0xFF323236),
+    shimmerHighlight = Color(0xFF404046),
 )
 
 val LocalContactsPalette = staticCompositionLocalOf { lightContactsPalette() }
 
 object ContactsShapes {
-    val Card = ZenKitShapes.Card
+    /** 信息卡片 / 表单卡片的大圆角。 */
+    val Card = RoundedCornerShape(22.dp)
+
+    /** 小卡片、列表分组首尾行。 */
+    val CardSmall = RoundedCornerShape(18.dp)
+
+    /** 底部弹出面板顶部圆角。 */
+    val Sheet = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
+
     val Pill = ZenKitShapes.Pill
-    val Control = RoundedCornerShape(14.dp)
-    val Menu = RoundedCornerShape(16.dp)
+    val Control = RoundedCornerShape(16.dp)
+    val Menu = RoundedCornerShape(20.dp)
 }
 
 private val ContactsTypography = Typography(
     headlineLarge = TextStyle(
-        fontSize = 30.sp,
-        lineHeight = 36.sp,
+        fontSize = 32.sp,
+        lineHeight = 38.sp,
         fontWeight = FontWeight.Bold,
-        letterSpacing = (-0.4).sp,
+        letterSpacing = (-0.7).sp,
     ),
     headlineMedium = TextStyle(
         fontSize = 26.sp,
         lineHeight = 32.sp,
         fontWeight = FontWeight.Bold,
-        letterSpacing = (-0.2).sp,
+        letterSpacing = (-0.4).sp,
     ),
     titleLarge = TextStyle(
         fontSize = 22.sp,
         lineHeight = 28.sp,
         fontWeight = FontWeight.Bold,
+        letterSpacing = (-0.2).sp,
     ),
     titleMedium = TextStyle(
-        fontSize = 17.sp,
+        fontSize = 18.sp,
         lineHeight = 24.sp,
         fontWeight = FontWeight.SemiBold,
+        letterSpacing = (-0.1).sp,
     ),
     titleSmall = TextStyle(
         fontSize = 15.sp,
@@ -174,7 +193,7 @@ fun ContactsTheme(
             outline = palette.muted,
             outlineVariant = palette.hairline,
             error = palette.danger,
-            onError = Color.White,
+            onError = palette.onDanger,
             errorContainer = palette.dangerSoft,
             onErrorContainer = palette.danger,
             inverseSurface = palette.text,
