@@ -1,0 +1,505 @@
+package com.zenkit.contacts.ui
+
+import android.content.Context
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.viewModelScope
+import androidx.lifecycle.viewmodel.initializer
+import androidx.lifecycle.viewmodel.viewModelFactory
+import com.zenkit.contacts.data.ContactWriteException
+import com.zenkit.contacts.data.ContactsRepository
+import com.zenkit.contacts.domain.format.ContactDisplay
+import com.zenkit.contacts.domain.index.ContactIndex
+import com.zenkit.contacts.domain.model.Contact
+import com.zenkit.contacts.domain.model.ContactAddress
+import com.zenkit.contacts.domain.model.ContactDate
+import com.zenkit.contacts.domain.model.ContactDraft
+import com.zenkit.contacts.domain.model.ContactEmail
+import com.zenkit.contacts.domain.model.ContactPhone
+import com.zenkit.contacts.domain.model.ContactSummary
+import com.zenkit.contacts.domain.search.ContactSearch
+import com.zenkit.contacts.domain.validation.ContactValidator
+import com.zenkit.contacts.permissions.ContactsPermissions
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+class ContactsViewModel(
+    private val repository: ContactsRepository,
+    private val appContext: Context,
+) : ViewModel() {
+
+    private val prefs = appContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+    private val _state = MutableStateFlow(ContactsUiState())
+    val state: StateFlow<ContactsUiState> = _state.asStateFlow()
+
+    private val _events = MutableSharedFlow<ContactsEvent>(extraBufferCapacity = 8)
+    val events: SharedFlow<ContactsEvent> = _events.asSharedFlow()
+
+    private var loadJob: Job? = null
+    private var detailJob: Job? = null
+
+    /** 每次回到前台调用：同步权限状态并按需刷新列表/详情。 */
+    fun onResume() {
+        if (ContactsPermissions.hasRead(appContext)) {
+            val wasGranted = _state.value.permission == PermissionUiState.GRANTED
+            _state.update { it.copy(permission = PermissionUiState.GRANTED) }
+            if (loadJob?.isActive != true) {
+                loadSummaries(showLoading = !wasGranted)
+            }
+            val current = _state.value
+            if (current.screen == ContactsScreen.DETAIL) {
+                current.detail?.let { refreshDetail(it.contactId, showLoading = false) }
+            }
+        } else {
+            val requested = prefs.getBoolean(KEY_PERMISSION_REQUESTED, false)
+            _state.update {
+                it.copy(permission = if (requested) PermissionUiState.DENIED else PermissionUiState.ONBOARDING)
+            }
+        }
+    }
+
+    fun requestPermission() {
+        _events.tryEmit(ContactsEvent.RequestPermission)
+    }
+
+    /** 系统权限弹窗返回后调用（无论授权与否）。 */
+    fun onPermissionResult() {
+        prefs.edit().putBoolean(KEY_PERMISSION_REQUESTED, true).apply()
+        if (ContactsPermissions.hasRead(appContext)) {
+            val wasGranted = _state.value.permission == PermissionUiState.GRANTED
+            _state.update { it.copy(permission = PermissionUiState.GRANTED) }
+            if (!wasGranted) loadSummaries(showLoading = true)
+        } else {
+            _state.update { it.copy(permission = PermissionUiState.DENIED) }
+        }
+    }
+
+    fun retryLoad() {
+        if (_state.value.permission == PermissionUiState.GRANTED) loadSummaries(showLoading = true)
+    }
+
+    fun onQueryChange(query: String) {
+        _state.update { it.withFilter(query = query) }
+    }
+
+    fun onStarredFilterChange(starredOnly: Boolean) {
+        _state.update { it.withFilter(starredOnly = starredOnly) }
+    }
+
+    fun clearFilters() {
+        _state.update { it.withFilter(query = "", starredOnly = false) }
+    }
+
+    fun notify(text: String) {
+        _events.tryEmit(ContactsEvent.Message(text))
+    }
+
+    // ---------- 列表加载 ----------
+
+    private fun loadSummaries(showLoading: Boolean) {
+        loadJob?.cancel()
+        val show = showLoading || _state.value.allContacts.isEmpty()
+        _state.update { it.copy(loading = show, error = if (show) null else it.error) }
+        loadJob = viewModelScope.launch {
+            val result = io { repository.loadSummaries() }
+            result.onSuccess { list ->
+                _state.update { it.withContacts(list) }
+            }.onFailure { e ->
+                if (e is SecurityException) {
+                    _state.update { it.copy(loading = false, permission = PermissionUiState.DENIED) }
+                } else {
+                    _state.update { st ->
+                        st.copy(
+                            loading = false,
+                            error = if (st.allContacts.isEmpty()) "读取联系人失败，请稍后重试" else st.error,
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    // ---------- 详情 ----------
+
+    fun openContact(id: Long) {
+        _state.update {
+            it.copy(screen = ContactsScreen.DETAIL, detail = DetailUiState(contactId = id, loading = true))
+        }
+        refreshDetail(id, showLoading = true)
+    }
+
+    fun closeDetail() {
+        detailJob?.cancel()
+        _state.update { it.copy(screen = ContactsScreen.LIST, detail = null) }
+    }
+
+    private fun refreshDetail(id: Long, showLoading: Boolean) {
+        detailJob?.cancel()
+        _state.update { st ->
+            val d = st.detail ?: return@update st
+            if (d.contactId != id || !showLoading) st
+            else st.copy(detail = d.copy(loading = true, error = null))
+        }
+        detailJob = viewModelScope.launch {
+            val result = io { repository.loadContact(id) }
+            result.onSuccess { contact ->
+                _state.update { st ->
+                    val d = st.detail ?: return@update st
+                    if (d.contactId != id) return@update st
+                    if (contact == null) {
+                        st.copy(detail = d.copy(loading = false, contact = null, error = "联系人不存在或已被删除"))
+                    } else {
+                        st.copy(detail = d.copy(loading = false, contact = contact, error = null))
+                    }
+                }
+                if (contact == null) loadSummaries(showLoading = false)
+            }.onFailure { e ->
+                _state.update { st ->
+                    val d = st.detail ?: return@update st
+                    if (d.contactId != id) return@update st
+                    val message = if (e is SecurityException) "没有读取联系人的权限" else "读取联系人失败，请稍后重试"
+                    st.copy(detail = d.copy(loading = false, error = message))
+                }
+            }
+        }
+    }
+
+    // ---------- 新建 / 编辑 ----------
+
+    fun newContact() {
+        _state.update { it.copy(screen = ContactsScreen.EDITOR, editor = EditorUiState.forNew()) }
+    }
+
+    fun editContact() {
+        val contact = _state.value.detail?.contact ?: return
+        _state.update { it.copy(screen = ContactsScreen.EDITOR, editor = EditorUiState.forEdit(contact)) }
+    }
+
+    private fun editDraft(transform: (ContactDraft) -> ContactDraft) {
+        _state.update { st ->
+            val editor = st.editor ?: return@update st
+            if (editor.saving) return@update st
+            st.copy(editor = editor.edited(transform(editor.draft)))
+        }
+    }
+
+    fun updateName(value: String) = editDraft { it.copy(name = value) }
+
+    fun updateCompany(value: String) = editDraft { it.copy(company = value) }
+
+    fun updateJobTitle(value: String) = editDraft { it.copy(jobTitle = value) }
+
+    fun updateNote(value: String) = editDraft { it.copy(note = value) }
+
+    fun addPhone() = editDraft { it.copy(phones = it.phones + ContactPhone()) }
+
+    fun removePhone(index: Int) = editDraft {
+        it.copy(phones = it.phones.filterIndexed { i, _ -> i != index })
+    }
+
+    fun updatePhone(index: Int, phone: ContactPhone) = editDraft {
+        it.copy(phones = it.phones.mapIndexed { i, old -> if (i == index) phone else old })
+    }
+
+    fun addEmail() = editDraft { it.copy(emails = it.emails + ContactEmail()) }
+
+    fun removeEmail(index: Int) = editDraft {
+        it.copy(emails = it.emails.filterIndexed { i, _ -> i != index })
+    }
+
+    fun updateEmail(index: Int, email: ContactEmail) = editDraft {
+        it.copy(emails = it.emails.mapIndexed { i, old -> if (i == index) email else old })
+    }
+
+    fun addAddress() = editDraft { it.copy(addresses = it.addresses + ContactAddress()) }
+
+    fun removeAddress(index: Int) = editDraft {
+        it.copy(addresses = it.addresses.filterIndexed { i, _ -> i != index })
+    }
+
+    fun updateAddress(index: Int, address: ContactAddress) = editDraft {
+        it.copy(addresses = it.addresses.mapIndexed { i, old -> if (i == index) address else old })
+    }
+
+    fun setBirthday(date: ContactDate?) = editDraft { it.copy(birthday = date) }
+
+    fun setAnniversary(date: ContactDate?) = editDraft { it.copy(anniversary = date) }
+
+    /** 校验表单；通过后弹出二次确认，不通过则展示行内错误。 */
+    fun requestSave() {
+        val editor = _state.value.editor ?: return
+        if (editor.saving) return
+        val validation = ContactValidator.validate(editor.draft)
+        if (!validation.isValid) {
+            _state.update { st ->
+                val cur = st.editor ?: return@update st
+                st.copy(editor = cur.copy(validation = validation, showErrors = true))
+            }
+            _events.tryEmit(ContactsEvent.Message(validation.generalError ?: "请检查标红的内容"))
+            return
+        }
+        val clean = ContactValidator.clean(editor.draft)
+        val name = draftDisplayName(clean)
+        val dialog = if (editor.isNew) {
+            ConfirmDialogState(
+                action = ConfirmAction.SAVE_NEW,
+                title = "保存新联系人？",
+                message = "将把「$name」写入系统通讯录。",
+                confirmLabel = "保存",
+            )
+        } else {
+            ConfirmDialogState(
+                action = ConfirmAction.SAVE_EDIT,
+                title = "保存修改？",
+                message = "将更新系统通讯录中「$name」的资料。",
+                confirmLabel = "保存",
+            )
+        }
+        _state.update { it.copy(confirm = dialog) }
+    }
+
+    fun requestBackFromEditor() {
+        val editor = _state.value.editor ?: return
+        if (editor.saving) return
+        if (editor.isDirty) {
+            _state.update {
+                it.copy(
+                    confirm = ConfirmDialogState(
+                        action = ConfirmAction.DISCARD,
+                        title = "放弃修改？",
+                        message = "当前修改尚未保存，返回后将丢失。",
+                        confirmLabel = "放弃",
+                        destructive = true,
+                    ),
+                )
+            }
+        } else {
+            closeEditor()
+        }
+    }
+
+    private fun closeEditor() {
+        _state.update { st ->
+            val detail = st.detail
+            if (detail?.contact != null) {
+                st.copy(screen = ContactsScreen.DETAIL, editor = null)
+            } else {
+                st.copy(screen = ContactsScreen.LIST, editor = null, detail = null)
+            }
+        }
+        val current = _state.value
+        if (current.screen == ContactsScreen.DETAIL) {
+            current.detail?.let { refreshDetail(it.contactId, showLoading = false) }
+        }
+    }
+
+    // ---------- 详情页操作 ----------
+
+    fun requestDelete() {
+        val contact = _state.value.detail?.contact ?: return
+        _state.update {
+            it.copy(
+                confirm = ConfirmDialogState(
+                    action = ConfirmAction.DELETE,
+                    title = "删除联系人？",
+                    message = "将从系统通讯录中删除「${contact.displayName}」，此操作无法撤销。",
+                    confirmLabel = "删除",
+                    destructive = true,
+                ),
+            )
+        }
+    }
+
+    fun requestStarToggle() {
+        val contact = _state.value.detail?.contact ?: return
+        val target = !contact.starred
+        val dialog = if (target) {
+            ConfirmDialogState(
+                action = ConfirmAction.STAR_ON,
+                title = "添加到收藏？",
+                message = "收藏后可在列表「收藏」筛选中快速找到「${contact.displayName}」。",
+                confirmLabel = "收藏",
+            )
+        } else {
+            ConfirmDialogState(
+                action = ConfirmAction.STAR_OFF,
+                title = "取消收藏？",
+                message = "「${contact.displayName}」将不再显示在收藏筛选中。",
+                confirmLabel = "取消收藏",
+                destructive = true,
+            )
+        }
+        _state.update { it.copy(confirm = dialog) }
+    }
+
+    // ---------- 二次确认 ----------
+
+    fun cancelDialog() {
+        _state.update { it.copy(confirm = null) }
+    }
+
+    fun confirmDialog() {
+        val dialog = _state.value.confirm ?: return
+        when (dialog.action) {
+            ConfirmAction.DISCARD -> {
+                _state.update { it.copy(confirm = null) }
+                closeEditor()
+            }
+            ConfirmAction.SAVE_NEW, ConfirmAction.SAVE_EDIT -> saveContact(dialog.action)
+            ConfirmAction.DELETE -> deleteContact()
+            ConfirmAction.STAR_ON -> toggleStar(true)
+            ConfirmAction.STAR_OFF -> toggleStar(false)
+        }
+    }
+
+    private fun saveContact(action: ConfirmAction) {
+        val editor = _state.value.editor ?: return
+        if (editor.saving) return
+        val clean = ContactValidator.clean(editor.draft)
+        _state.update { it.copy(confirm = null, editor = editor.copy(saving = true)) }
+        viewModelScope.launch {
+            val result = io {
+                if (action == ConfirmAction.SAVE_NEW) {
+                    repository.createContact(clean)
+                } else {
+                    repository.updateContact(clean)
+                    clean.id ?: 0L
+                }
+            }
+            result.onSuccess { savedId ->
+                if (action == ConfirmAction.SAVE_NEW) {
+                    _state.update { it.copy(editor = null, screen = ContactsScreen.LIST, detail = null) }
+                    _events.tryEmit(ContactsEvent.Message("已保存新联系人"))
+                    loadSummaries(showLoading = false)
+                } else {
+                    val id = clean.id ?: savedId
+                    _state.update {
+                        it.copy(
+                            editor = null,
+                            screen = ContactsScreen.DETAIL,
+                            detail = DetailUiState(contactId = id, loading = true),
+                        )
+                    }
+                    _events.tryEmit(ContactsEvent.Message("已保存修改"))
+                    loadSummaries(showLoading = false)
+                    refreshDetail(id, showLoading = true)
+                }
+            }.onFailure { e ->
+                _state.update { st ->
+                    val cur = st.editor ?: return@update st
+                    st.copy(editor = cur.copy(saving = false))
+                }
+                _events.tryEmit(ContactsEvent.Message(errorMessage(e, "保存失败，请稍后重试")))
+            }
+        }
+    }
+
+    private fun deleteContact() {
+        val contact = _state.value.detail?.contact ?: return
+        _state.update { it.copy(confirm = null) }
+        viewModelScope.launch {
+            val result = io { repository.deleteContact(contact.id) }
+            result.onSuccess {
+                detailJob?.cancel()
+                _state.update { it.copy(screen = ContactsScreen.LIST, detail = null, editor = null) }
+                _events.tryEmit(ContactsEvent.Message("已删除联系人"))
+                loadSummaries(showLoading = false)
+            }.onFailure { e ->
+                _events.tryEmit(ContactsEvent.Message(errorMessage(e, "删除失败，请稍后重试")))
+                refreshDetail(contact.id, showLoading = false)
+                loadSummaries(showLoading = false)
+            }
+        }
+    }
+
+    private fun toggleStar(target: Boolean) {
+        val contact = _state.value.detail?.contact ?: return
+        _state.update { it.copy(confirm = null) }
+        viewModelScope.launch {
+            val result = io { repository.setStarred(contact.id, target) }
+            result.onSuccess {
+                _state.update { st ->
+                    val detail = st.detail
+                    val updatedDetail = if (detail != null && detail.contact?.id == contact.id) {
+                        detail.copy(contact = detail.contact.copy(starred = target))
+                    } else {
+                        detail
+                    }
+                    val updatedList = st.allContacts.map { if (it.id == contact.id) it.copy(starred = target) else it }
+                    st.copy(detail = updatedDetail).withContacts(updatedList)
+                }
+                _events.tryEmit(ContactsEvent.Message(if (target) "已添加到收藏" else "已取消收藏"))
+            }.onFailure { e ->
+                _events.tryEmit(ContactsEvent.Message(errorMessage(e, "操作失败，请稍后重试")))
+            }
+        }
+    }
+
+    // ---------- 工具 ----------
+
+    private fun ContactsUiState.withContacts(list: List<ContactSummary>): ContactsUiState {
+        val filtered = ContactSearch.filter(list, query, starredOnly)
+        return copy(
+            allContacts = list,
+            sections = ContactIndex.buildSections(filtered),
+            loading = false,
+            error = null,
+        )
+    }
+
+    private fun ContactsUiState.withFilter(
+        query: String = this.query,
+        starredOnly: Boolean = this.starredOnly,
+    ): ContactsUiState {
+        val filtered = ContactSearch.filter(allContacts, query, starredOnly)
+        return copy(query = query, starredOnly = starredOnly, sections = ContactIndex.buildSections(filtered))
+    }
+
+    private fun draftDisplayName(draft: ContactDraft): String = ContactDisplay.displayName(
+        Contact(
+            id = draft.id ?: 0L,
+            name = draft.name,
+            company = draft.company,
+            jobTitle = draft.jobTitle,
+            phones = draft.phones,
+            emails = draft.emails,
+        ),
+    )
+
+    private fun errorMessage(error: Throwable, fallback: String): String = when (error) {
+        is ContactWriteException -> error.message ?: fallback
+        is SecurityException -> "没有修改联系人的权限，请在系统设置中允许后重试"
+        else -> fallback
+    }
+
+    private suspend fun <T> io(block: () -> T): Result<T> = withContext(Dispatchers.IO) {
+        try {
+            Result.success(block())
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    companion object {
+        private const val PREFS_NAME = "contacts_prefs"
+        private const val KEY_PERMISSION_REQUESTED = "permission_requested"
+
+        fun factory(repository: ContactsRepository, appContext: Context): ViewModelProvider.Factory = viewModelFactory {
+            initializer {
+                ContactsViewModel(repository, appContext.applicationContext)
+            }
+        }
+    }
+}
