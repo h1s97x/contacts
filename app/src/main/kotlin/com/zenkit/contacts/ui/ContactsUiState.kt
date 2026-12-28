@@ -37,11 +37,19 @@ data class ContactsUiState(
     val detail: DetailUiState? = null,
     val editor: EditorUiState? = null,
     val confirm: ConfirmDialogState? = null,
+    val selection: Set<Long> = emptySet(),
+    val batchBusy: Boolean = false,
 ) {
     val totalCount: Int get() = allContacts.size
     val starredCount: Int get() = allContacts.count { it.starred }
     val visibleCount: Int get() = sections.sumOf { it.contacts.size }
     val filtersActive: Boolean get() = query.isNotBlank() || starredOnly
+
+    /** 多选模式：选中至少一位联系人即进入。 */
+    val selectionMode: Boolean get() = selection.isNotEmpty()
+    val selectedCount: Int get() = selection.size
+    val visibleIds: Set<Long> get() = sections.flatMapTo(HashSet()) { section -> section.contacts.map { it.id } }
+    val allVisibleSelected: Boolean get() = visibleIds.isNotEmpty() && visibleIds.all { it in selection }
 }
 
 data class DetailUiState(
@@ -85,7 +93,17 @@ data class EditorUiState(
     }
 }
 
-enum class ConfirmAction { SAVE_NEW, SAVE_EDIT, DELETE, STAR_ON, STAR_OFF, DISCARD }
+enum class ConfirmAction {
+    SAVE_NEW,
+    SAVE_EDIT,
+    DELETE,
+    STAR_ON,
+    STAR_OFF,
+    DISCARD,
+    STAR_SELECTED,
+    UNSTAR_SELECTED,
+    DELETE_SELECTED,
+}
 
 data class ConfirmDialogState(
     val action: ConfirmAction,

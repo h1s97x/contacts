@@ -20,6 +20,8 @@ import com.zenkit.contacts.domain.model.ContactSummary
 import com.zenkit.contacts.domain.search.ContactSearch
 import com.zenkit.contacts.domain.validation.ContactValidator
 import com.zenkit.contacts.permissions.ContactsPermissions
+import com.zenkit.contacts.ui.selection.BatchOutcome
+import com.zenkit.contacts.ui.selection.SelectionOps
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -102,6 +104,72 @@ class ContactsViewModel(
 
     fun notify(text: String) {
         _events.tryEmit(ContactsEvent.Message(text))
+    }
+
+    // ---------- 多选 ----------
+
+    /** 列表行点按：多选模式下切换选中，否则进入详情。 */
+    fun onRowClick(id: Long) {
+        if (_state.value.selectionMode) toggleSelection(id) else openContact(id)
+    }
+
+    /** 列表行长按：进入多选并选中该联系人。 */
+    fun onRowLongPress(id: Long) {
+        if (_state.value.selectionMode) return
+        _state.update { it.copy(selection = setOf(id)) }
+    }
+
+    fun toggleSelection(id: Long) {
+        if (_state.value.batchBusy) return
+        _state.update { it.copy(selection = SelectionOps.toggle(it.selection, id)) }
+    }
+
+    fun clearSelection() {
+        if (_state.value.batchBusy) return
+        _state.update { if (it.selection.isEmpty()) it else it.copy(selection = emptySet()) }
+    }
+
+    fun toggleSelectAll() {
+        if (_state.value.batchBusy) return
+        _state.update { st -> st.copy(selection = SelectionOps.toggleAll(st.selection, st.visibleIds)) }
+    }
+
+    fun requestBatchStar(starred: Boolean) {
+        val count = _state.value.selection.size
+        if (count == 0) return
+        val dialog = if (starred) {
+            ConfirmDialogState(
+                action = ConfirmAction.STAR_SELECTED,
+                title = "收藏所选联系人？",
+                message = "将把选中的 $count 位联系人添加到收藏。",
+                confirmLabel = "收藏",
+            )
+        } else {
+            ConfirmDialogState(
+                action = ConfirmAction.UNSTAR_SELECTED,
+                title = "取消收藏所选联系人？",
+                message = "选中的 $count 位联系人将不再显示在收藏筛选中。",
+                confirmLabel = "取消收藏",
+                destructive = true,
+            )
+        }
+        _state.update { it.copy(confirm = dialog) }
+    }
+
+    fun requestBatchDelete() {
+        val count = _state.value.selection.size
+        if (count == 0) return
+        _state.update {
+            it.copy(
+                confirm = ConfirmDialogState(
+                    action = ConfirmAction.DELETE_SELECTED,
+                    title = "删除所选联系人？",
+                    message = "将从系统通讯录中删除选中的 $count 位联系人，此操作无法撤销。",
+                    confirmLabel = "删除",
+                    destructive = true,
+                ),
+            )
+        }
     }
 
     // ---------- 列表加载 ----------
@@ -359,6 +427,9 @@ class ContactsViewModel(
             ConfirmAction.DELETE -> deleteContact()
             ConfirmAction.STAR_ON -> toggleStar(true)
             ConfirmAction.STAR_OFF -> toggleStar(false)
+            ConfirmAction.STAR_SELECTED -> batchStar(true)
+            ConfirmAction.UNSTAR_SELECTED -> batchStar(false)
+            ConfirmAction.DELETE_SELECTED -> batchDelete()
         }
     }
 
@@ -445,15 +516,104 @@ class ContactsViewModel(
         }
     }
 
+    // ---------- 批量操作 ----------
+
+    /** 逐位调用仓库；部分失败时保留失败项的多选状态并给出汇总提示。 */
+    private fun batchStar(target: Boolean) {
+        val ids = _state.value.selection.toList()
+        if (ids.isEmpty()) {
+            _state.update { it.copy(confirm = null) }
+            return
+        }
+        _state.update { it.copy(confirm = null, batchBusy = true) }
+        viewModelScope.launch {
+            val outcome = io {
+                runBatch("收藏", ids) { id -> repository.setStarred(id, target) }
+            }
+            outcome.onSuccess { result ->
+                val idSet = ids.toSet()
+                _state.update { st ->
+                    val updated = st.allContacts.map { if (it.id in idSet) it.copy(starred = target) else it }
+                    val next = st.copy(
+                        batchBusy = false,
+                        selection = if (result.allSucceeded) emptySet() else st.selection,
+                    ).withContacts(updated)
+                    next
+                }
+                _events.tryEmit(ContactsEvent.Message(result.message()))
+                if (!result.allSucceeded) loadSummaries(showLoading = false)
+            }.onFailure { e ->
+                _state.update { it.copy(batchBusy = false) }
+                _events.tryEmit(ContactsEvent.Message(errorMessage(e, "操作失败，请稍后重试")))
+            }
+        }
+    }
+
+    private fun batchDelete() {
+        val ids = _state.value.selection.toList()
+        if (ids.isEmpty()) {
+            _state.update { it.copy(confirm = null) }
+            return
+        }
+        _state.update { it.copy(confirm = null, batchBusy = true) }
+        viewModelScope.launch {
+            val outcome = io {
+                runBatch("删除", ids) { id -> repository.deleteContact(id) }
+            }
+            outcome.onSuccess { result ->
+                val idSet = ids.toSet()
+                _state.update { st ->
+                    val remaining = if (result.allSucceeded) {
+                        st.allContacts.filterNot { it.id in idSet }
+                    } else {
+                        st.allContacts
+                    }
+                    st.copy(
+                        batchBusy = false,
+                        selection = if (result.allSucceeded) emptySet() else st.selection,
+                    ).withContacts(remaining)
+                }
+                _events.tryEmit(ContactsEvent.Message(result.message()))
+                // 无论全部成功还是部分失败都重新读取系统通讯录，保证列表与系统一致
+                loadSummaries(showLoading = false)
+            }.onFailure { e ->
+                _state.update { it.copy(batchBusy = false) }
+                _events.tryEmit(ContactsEvent.Message(errorMessage(e, "操作失败，请稍后重试")))
+            }
+        }
+    }
+
+    private inline fun runBatch(
+        action: String,
+        ids: List<Long>,
+        crossinline write: (Long) -> Unit,
+    ): BatchOutcome {
+        var succeeded = 0
+        var failure: String? = null
+        for (id in ids) {
+            val result = runCatching { write(id) }
+            val error = result.exceptionOrNull()
+            if (error == null) {
+                succeeded += 1
+            } else if (failure == null) {
+                failure = errorMessage(error, "请稍后重试")
+            }
+        }
+        return BatchOutcome(action = action, total = ids.size, succeeded = succeeded, failure = failure)
+    }
+
     // ---------- 工具 ----------
 
     private fun ContactsUiState.withContacts(list: List<ContactSummary>): ContactsUiState {
         val filtered = ContactSearch.filter(list, query, starredOnly)
+        val nextSections = ContactIndex.buildSections(filtered)
+        val visible = nextSections.flatMapTo(HashSet()) { section -> section.contacts.map { it.id } }
         return copy(
             allContacts = list,
-            sections = ContactIndex.buildSections(filtered),
+            sections = nextSections,
             loading = false,
             error = null,
+            selection = SelectionOps.prune(selection, visible),
         )
     }
 
@@ -462,7 +622,14 @@ class ContactsViewModel(
         starredOnly: Boolean = this.starredOnly,
     ): ContactsUiState {
         val filtered = ContactSearch.filter(allContacts, query, starredOnly)
-        return copy(query = query, starredOnly = starredOnly, sections = ContactIndex.buildSections(filtered))
+        val nextSections = ContactIndex.buildSections(filtered)
+        val visible = nextSections.flatMapTo(HashSet()) { section -> section.contacts.map { it.id } }
+        return copy(
+            query = query,
+            starredOnly = starredOnly,
+            sections = nextSections,
+            selection = SelectionOps.prune(selection, visible),
+        )
     }
 
     private fun draftDisplayName(draft: ContactDraft): String = ContactDisplay.displayName(
