@@ -29,7 +29,7 @@
   - [x] `loadContact`：Contacts 照片 + RawContacts 收藏 + Data 行装配
   - [x] `createContact`：本地账户 RawContact + Data 行批量插入
   - [x] `updateContact`：优先本地 RawContact，删除本应用管理的资料行后重建
-  - [x] `deleteContact`：按聚合联系人 URI 删除
+  - [x] `deleteContact`：按 `CONTACT_ID` 删除 RawContacts（API 36 上对聚合 URI 执行 delete 返回 0 行，模拟器实测后修正）
   - [x] `setStarred`：更新 RawContact `STARRED`
   - [x] `SecurityException` 等异常统一转为中文提示
 - [x] `ContactsPermissions`：读 / 写检查、跳转应用详情设置
@@ -67,10 +67,39 @@
 - [ ] Release 签名、混淆与版本发布流程
 - [ ] 首次推送 `main` 到 CNB 并配置 `.cnb.yml`
 
+## P6 — v0.2.0 视觉与动效升级（ColorOS 17 风格）
+
+- [x] 主题重构：`ContactsPalette` 扩充语义色（`surfaceAlt` / `accentSoft` / `onAccentSoft` / `danger` / `onDanger` / `dangerSoft` / `hairline` / `scrim` / `shimmerBase` / `shimmerHighlight`）并重定浅 / 深两套取值；`ContactsShapes` 大圆角体系；`ContactsTypography` 字体层级
+- [x] 动效与触感基础：`ui/components/ContactsMotion.kt`（`ContactsHaptics`、`Modifier.pressScale`、`Reveal`）
+- [x] 多选与批量操作（原「后续版本候选」中的批量操作）：`ui/selection/SelectionOps.kt`（toggle / toggleAll / prune、`BatchOutcome`）、`ContactsUiState` 多选字段与派生属性、`ContactsViewModel` 批量收藏 / 取消收藏 / 删除与两次确认、列表勾选圆圈 / 多选头部 / 底部操作条；`SelectionOpsTest` 9 个用例
+- [x] 列表重做：标题 / 搜索 / 多选三种头部形态与切换动效、卡片化分组行与吸顶分组头、骨架屏流光、空 / 错误 / 无结果状态、索引条字母气泡与逐格触感、FAB 动效、统一渐变首字头像
+- [x] 详情页：头像投影、分块错峰入场、拨号 / 短信主次按钮与禁用态、星标回弹、信息卡片
+- [x] 编辑 / 新建页改为底部弹层（顶部 28dp 圆角、拖拽把手、圆角表单卡片、胶囊添加按钮、圆角日期选择器）；确认对话框重做；权限检查脉冲动画与引导页分块入场
+- [x] 代码自查两轮（全量通读 UI / ViewModel / 状态层）：修复索引条组合期写状态、编辑弹层退场层级、深色 Snackbar 配色
+- [x] 共享模拟器关键界面实测（列表 / 搜索 / 索引条 / 多选 / 详情 / 编辑弹层 / 权限引导，深浅色；未覆盖项保留在 P7）
+- [ ] 真机验收：权限引导 → 授权 → 读取系统联系人 → 新建 / 编辑 / 删除 / 收藏 → 拨号 / 短信跳转全链路
+
+## P7 — v0.2.0 验收（模拟器 `CnbPocket_API36`，四轮浅色 / 深色截图自查；前三轮主屏，第四轮改在模拟副屏复验删除修复）
+
+- [x] 权限引导页（浅色 / 深色）与系统权限弹窗（允许）
+- [x] 拒绝权限后的「需要通讯录权限」空状态页、点「重新授权」→ 允许 → 列表自动恢复
+- [x] 列表深色 / 浅色、加载骨架（深色）、索引条拖动气泡与「拖到空字母吸附到最近分组」
+- [x] 搜索切换与搜索时隐藏索引条、收藏筛选
+- [x] 多选与批量操作：勾选、已选头部、操作条、确认对话框、结果提示条（浅色 / 深色）
+- [x] 新建联系人 → 保存前确认 → 保存成功提示条 → 列表刷新；搜索新建联系人 → 多选 → 批量删除确认 → 删除成功（第三轮发现删除失败并修复；第四轮模拟副屏用 `TestDel` 复验：Snackbar「已删除 1 位联系人」、计数恢复 21 位、`content query` 确认聚合联系人与 RawContact / Data 行已清除）
+- [x] 搜索无结果空状态（保留关键词时显示「没有找到匹配的联系人」与「清除筛选」）
+- [x] 详情页（浅色 / 深色）：信息卡片、星标切换
+- [x] 编辑底部弹层（浅色 / 深色）：表单布局、日期选择器固定简体中文并回填日期、未保存返回「放弃修改？」确认
+- [x] 修复实测中发现的问题并重新提交（索引条吸附、搜索隐藏索引条、深色闪屏、日期选择器中文、删除联系人失败）
+- [ ] 「前往系统设置」跳转并在系统设置改权限后返回自动刷新
+- [ ] 详情页单条删除、编辑后保存修改确认、类型下拉菜单、纪念日选择
+- [ ] 标题随滚动收起、空通讯录（0 位联系人）状态、部分失败（部分成功）的批量结果提示
+- [ ] 真机 / ColorOS 实机验收（触感与弹簧手感、拨号 / 短信跳转、大字体 / 横屏、可同步账户删除）
+
 ## 后续版本候选
 
 - [ ] 全拼搜索与多音字（可在 domain 层引入拼音字典表，或以首字母 + 全拼映射表实现，不引入网络依赖）
-- [ ] 联系人头像编辑、联系人分组、批量操作、vCard 导入导出
+- [ ] 联系人头像编辑、联系人分组、合并 / 转发联系人、vCard 导入导出
 - [ ] 大通讯录分页 / 增量加载
 - [ ] ViewModel 单测（内存 Fake 仓库）与 Compose UI 测试
 - [ ] 英文资源与深色模式细节走查

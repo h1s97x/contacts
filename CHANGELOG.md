@@ -4,6 +4,55 @@ All notable changes to ZenKit Contacts will be documented in this file.
 
 The format is based on Keep a Changelog.
 
+## [0.2.0] — 2026-12-28
+
+视觉与动效升级（ColorOS 17 风格）+ 多选批量操作；功能范围以 0.1.0 为界，不新增大功能；图标与 `zenkit-common` 未改动。
+
+### Added
+
+- 多选与批量操作：长按联系人进入多选，行内勾选圆圈，顶部「已选 N 项」与「全选 / 取消全选」，底部悬浮操作条提供批量收藏、取消收藏、删除；每个批量写操作先弹确认对话框；完成后以 Snackbar 汇报「全部成功 / 部分失败（列出失败数与原因）/ 失败原因」，全部成功才退出多选，部分失败保留失败项；返回键与关闭按钮可退出多选。
+- `ui/selection/SelectionOps.kt`：`toggle` / `toggleAll` / `prune` 纯 Kotlin 多选操作与 `BatchOutcome`（`failed` / `allSucceeded` / `message()`）；`SelectionOpsTest` 9 个用例。
+- `ui/components/ContactsMotion.kt`：`ContactsHaptics`（tick `CONTEXT_CLICK` / select `CLOCK_TICK` / longPress `LONG_PRESS` / confirm `CONFIRM` / reject `REJECT`，API 30 以下回退 `LONG_PRESS`）、`Modifier.pressScale` 按压弹性回弹、`Reveal` 分块淡入上移入场。
+- 列表：加载骨架（8 行占位 + 1300ms 流光）、空 / 错误 / 无结果状态徽标（渐变圆形 + 图标）与淡入缩放；索引条拖动时的 60dp 字母气泡与逐格触感；分组头强调竖条 + 字母 + 计数。
+- 详情页：星标切换回弹动效、加载与错误重试状态。
+- 权限页：权限检查中双环脉冲动画；引导页渐变徽标与三条说明分块入场。
+
+### Changed
+
+- 主题：`ContactsPalette` 扩充为 16 个语义色 + `isDark`（`background` / `surface` / `surfaceAlt` / `text` / `muted` / `accent` / `onAccent` / `accentSoft` / `onAccentSoft` / `danger` / `onDanger` / `dangerSoft` / `hairline` / `scrim` / `shimmerBase` / `shimmerHighlight`），浅 / 深两套重新取色；`ContactsShapes` 统一大圆角（卡片 22dp、小卡片 18dp、编辑弹层顶部 28dp、控件 16dp、菜单 20dp、胶囊全圆角）；`ContactsTypography` 重定字体层级（32sp 页面大标题、26sp 详情姓名、22sp 多选标题、18sp 卡片标题等）。
+- 列表视觉：标题栏随滚动收紧（大标题上移、副标题淡出、底部分隔线渐显）；标题 / 搜索 / 多选三种头部形态以 `AnimatedContent` 切换；筛选胶囊在进入多选时展开 / 收起；同组联系人行拼成圆角卡片块（组首 / 组尾 20dp、组内 4dp），选中态 `accentSoft` 底 + 强调色描边；首屏逐行淡入上移（每行 26ms，最多错峰 8 行）。
+- 头像统一：`ContactAvatar` 无照片时改为纵向渐变 + 顶部高光 + 细描边，按姓名稳定取 10 色之一，首字字号按 1–2 字自适应；照片解码完成后 220ms 淡入。
+- 详情页：头像 104dp + 投影，内容分块错峰入场；拨号 / 短信按钮改为主次胶囊样式并带禁用态；电话 / 邮箱 / 地址 / 重要日期 / 备注卡片带 9dp 圆角图标底。
+- 新建 / 编辑页改为底部弹层：顶部 28dp 圆角 + 20dp 投影 + 拖拽把手，表单按圆角卡片分组（基本信息 / 电话 / 邮箱 / 地址 / 生日与纪念日 / 备注），胶囊「添加电话 / 邮箱 / 地址」按钮，增删行动态展开，类型下拉为 Material 3 `DropdownMenu`，日期选择器统一 28dp 圆角与橙色调，保存按钮为 54dp 胶囊带加载态。
+- 确认对话框重做：28dp 圆角、52dp 圆形语义图标（按保存 / 编辑 / 删除 / 收藏 / 放弃映射图标与配色）、胶囊按钮与触感。
+- 页面转场：详情自右推入 / 返回时向右滑出；编辑弹层自下弹簧滑入、关闭向下滑出，退出时保持在最上层。
+- Snackbar 圆角改为 18dp，避让底部操作条与悬浮按钮；深色模式为 `surfaceAlt` 底 + 正常文字色，浅色为深底白字。
+- 权限引导页与确认弹窗视觉统一（大圆角、渐变徽标、胶囊按钮、分块入场）。
+- 版本号升至 0.2.0（versionCode 2）。
+
+### Fixed
+
+- 索引条 `lastActive` 不再在组合期写状态，改为只在于手势回调中更新。
+- 页面转场层级：仅「详情返回列表」时列表压在详情下层；编辑弹层退出时保持在最上层向下滑出，不再被下层页面盖住。
+- 深色模式 Snackbar 由近白底改为深色 `surfaceAlt` 底，避免夜间刺眼。
+- 列表选中态、分组头吸顶、默认头像样式在全应用内统一。
+- 模拟器自查后修复：索引条拖到没有联系人的字母时吸附到后面最近的有联系人分组；搜索时隐藏右侧索引条；深色模式冷启动闪屏改用深色窗口主题与底色（`values-night`）；日期选择器在英文系统下标题、月份、星期固定显示简体中文；批量删除报「联系人不存在或已被删除」→ 改为按 `CONTACT_ID` 删除 RawContacts（API 36 上直接对 `Contacts` 聚合 URI 执行 delete 返回 0 行）。
+
+### Verified
+
+- `:app:testDebugUnitTest`：73 个测试全部通过（9 个测试文件，含新增 `SelectionOpsTest` 9 个；0 失败 / 0 跳过）。
+- `:app:assembleDebug`：BUILD SUCCESSFUL，`app/build/outputs/apk/debug/app-debug.apk`，11,371,122 字节（约 10.8 MB）。
+- `aapt2 dump badging`：包名 `com.zenkit.contacts`、版本 0.2.0 (2)、应用名「联系人」、权限仅 `READ_CONTACTS` 与 `WRITE_CONTACTS`（以及 AndroidX 自动加入的 `DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION`，无 `INTERNET`）。
+- 共享模拟器 `CnbPocket_API36` 上完成四轮浅色 / 深色关键界面截图自查（前三轮主屏，第四轮主屏被其他会话持续抢占、改在模拟器内建的模拟副屏上复验删除修复）：列表、索引条、搜索、收藏筛选、多选与批量操作、详情、编辑弹层、日期选择器、权限引导 / 拒绝后空状态 / 重新授权、新建保存、批量删除（修复后复验：Snackbar「已删除 1 位联系人」、计数恢复 21 位、`content query` 确认联系人及 RawContact / Data 行已清除）、搜索无结果空状态、放弃修改确认、深色闪屏与加载骨架；发现的问题已修复并复验，逐项清单见 README「验证结果」。
+
+### Not yet verified / Known limitations
+
+- 未验项见 README「验证结果」的「未做真机实测」：真机触感与弹簧手感、ColorOS 真实系统环境差异、「前往系统设置」返回刷新、拨号 / 短信跳转、详情单条删除、保存修改确认、类型下拉菜单、删除单条资料行、纪念日选择、标题收起 / 空通讯录状态、部分失败批量提示、大字体 / 横屏 / 折叠屏、release 签名与混淆、可同步账户下的删除。
+- 触感反馈、弹簧动效的细腻程度只能真机体感确认，模拟器仅验证布局与静态观感。
+- 搜索不支持全拼（`zhangsan`），拼音首字母仅支持前缀匹配；GB2312 二级字库生僻字与繁体字归入 `#`，多音字取 GB2312 排序读音。
+- 编辑联系人会改写所选 RawContact（优先本地账户，否则第一条）上由本应用管理的资料行，第三方同步账户可能被同步覆盖；其他事件类型、头像、群组、关系、网站等行保留但不展示。
+- 列表一次加载全部联系人摘要，未做分页；未做 ViewModel / UI 自动化测试；仅 debug 构建；暂无 `.cnb.yml` CI。
+
 ## [0.1.0] — 2026-12-28
 
 ### Added
