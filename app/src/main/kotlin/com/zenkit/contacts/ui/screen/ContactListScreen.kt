@@ -355,15 +355,18 @@ fun ContactListScreen(state: ContactsUiState, viewModel: ContactsViewModel) {
                                     }
                                 }
                             }
-                            AlphabetIndexBar(
-                                headerIndex = headerIndex,
-                                onSelect = { key ->
-                                    headerIndex[key]?.let { target ->
-                                        scope.launch { listState.scrollToItem(target) }
-                                    }
-                                },
-                                modifier = Modifier.align(Alignment.CenterEnd),
-                            )
+                            // 搜索时结果通常很少，隐藏索引条避免右侧出现大量灰字母
+                            if (state.query.isBlank()) {
+                                AlphabetIndexBar(
+                                    headerIndex = headerIndex,
+                                    onSelect = { key ->
+                                        headerIndex[key]?.let { target ->
+                                            scope.launch { listState.scrollToItem(target) }
+                                        }
+                                    },
+                                    modifier = Modifier.align(Alignment.CenterEnd),
+                                )
+                            }
                         }
                         }
                     }
@@ -1163,10 +1166,23 @@ private fun AlphabetIndexBar(
                 .padding(end = 2.dp)
                 .width(26.dp)
                 .pointerInput(headerIndex) {
-                    fun keyAt(y: Float): String {
+                    fun rawKeyAt(y: Float): String {
                         val itemHeight = size.height / letters.size.toFloat()
                         val index = (y / itemHeight).toInt().coerceIn(0, letters.size - 1)
                         return letters[index]
+                    }
+                    // 落在没有联系人的字母上时吸附到后面最近的有联系人分组，后面没有则取前面最近的
+                    fun keyAt(y: Float): String {
+                        val raw = rawKeyAt(y)
+                        if (headerIndex.containsKey(raw)) return raw
+                        val from = letters.indexOf(raw)
+                        for (i in from + 1 until letters.size) {
+                            if (headerIndex.containsKey(letters[i])) return letters[i]
+                        }
+                        for (i in from - 1 downTo 0) {
+                            if (headerIndex.containsKey(letters[i])) return letters[i]
+                        }
+                        return raw
                     }
                     awaitEachGesture {
                         val down = awaitFirstDown(requireUnconsumed = false)
