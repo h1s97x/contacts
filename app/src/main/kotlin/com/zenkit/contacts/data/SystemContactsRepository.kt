@@ -233,7 +233,14 @@ class SystemContactsRepository(context: Context) : ContactsRepository {
 
     override fun deleteContact(id: Long) {
         runCatchingWrite("删除联系人失败") {
-            val rows = resolver.delete(Contacts.CONTENT_URI, "${Contacts._ID}=?", arrayOf(id.toString()))
+            // 按 CONTACT_ID 删除 RawContacts：本地联系人（空账号）被物理删除，可同步账号的 RawContact 标记待删，
+            // 聚合联系人在所有 RawContact 删除后随即消失。
+            // 实测 API 36 模拟器上直接对 Contacts 聚合 URI 执行 delete 返回 0 行，会误报「联系人不存在或已被删除」。
+            val rows = resolver.delete(
+                RawContacts.CONTENT_URI,
+                "${RawContacts.CONTACT_ID}=?",
+                arrayOf(id.toString()),
+            )
             if (rows <= 0) throw ContactWriteException("联系人不存在或已被删除")
         }
     }
