@@ -1,7 +1,18 @@
 package com.zenkit.contacts.ui.screen
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
@@ -18,6 +29,7 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.CircularProgressIndicator
@@ -44,7 +56,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
@@ -59,6 +71,8 @@ import com.zenkit.contacts.ui.ContactsViewModel
 import com.zenkit.contacts.ui.EditorUiState
 import com.zenkit.contacts.ui.components.AppIcon
 import com.zenkit.contacts.ui.components.AppIconKind
+import com.zenkit.contacts.ui.components.pressScale
+import com.zenkit.contacts.ui.components.rememberContactsHaptics
 import com.zenkit.contacts.ui.theme.ContactsShapes
 import com.zenkit.contacts.ui.theme.LocalContactsPalette
 import java.time.LocalDate
@@ -69,235 +83,302 @@ private enum class DateField { BIRTHDAY, ANNIVERSARY }
 @Composable
 fun ContactEditorScreen(editor: EditorUiState, viewModel: ContactsViewModel) {
     val palette = LocalContactsPalette.current
+    val haptics = rememberContactsHaptics()
     val draft = editor.draft
     var pickerTarget by remember { mutableStateOf<DateField?>(null) }
 
-    Column(
+    Box(
         modifier = Modifier
             .fillMaxSize()
             .background(palette.background),
     ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .statusBarsPadding()
-                .padding(horizontal = 8.dp, vertical = 6.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Box(
-                modifier = Modifier
-                    .size(42.dp)
-                    .clip(CircleShape)
-                    .clickable(enabled = !editor.saving) { viewModel.requestBackFromEditor() },
-                contentAlignment = Alignment.Center,
-            ) {
-                AppIcon(kind = AppIconKind.Back, contentDescription = "返回", tint = palette.text)
-            }
-            Spacer(Modifier.width(6.dp))
-            Text(
-                text = if (editor.isNew) "新建联系人" else "编辑联系人",
-                style = MaterialTheme.typography.titleLarge,
-                color = palette.text,
-            )
-        }
-
+        // 编辑页以底部弹层形态呈现：顶部大圆角 + 投影，背景为更亮的面板色
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .verticalScroll(rememberScrollState())
-                .imePadding()
-                .navigationBarsPadding()
-                .padding(horizontal = 16.dp)
-                .padding(top = 4.dp, bottom = 28.dp),
+                .shadow(elevation = 20.dp, shape = ContactsShapes.Sheet, clip = false)
+                .clip(ContactsShapes.Sheet)
+                .background(palette.surface),
         ) {
-            // 基本信息
-            FormCard {
-                FormTextField(
-                    value = draft.name,
-                    onValueChange = viewModel::updateName,
-                    label = "姓名",
-                    error = editor.validation.nameError,
-                )
-                Spacer(Modifier.height(10.dp))
-                FormTextField(
-                    value = draft.company,
-                    onValueChange = viewModel::updateCompany,
-                    label = "公司",
-                    error = editor.validation.companyError,
-                )
-                Spacer(Modifier.height(10.dp))
-                FormTextField(
-                    value = draft.jobTitle,
-                    onValueChange = viewModel::updateJobTitle,
-                    label = "职位",
-                    error = editor.validation.jobTitleError,
-                )
-            }
-
-            // 电话
-            FormCard(title = "电话", actionLabel = "添加电话", onAction = viewModel::addPhone) {
-                if (draft.phones.isEmpty()) {
-                    EmptyHint("还没有电话，点击右上角「添加电话」")
+            Column(modifier = Modifier.statusBarsPadding()) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(18.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .width(36.dp)
+                            .height(4.dp)
+                            .clip(ContactsShapes.Pill)
+                            .background(palette.muted.copy(alpha = 0.32f)),
+                    )
                 }
-                draft.phones.forEachIndexed { index, phone ->
-                    if (index > 0) Spacer(Modifier.height(8.dp))
-                    Row(verticalAlignment = Alignment.Top) {
-                        TypeSelector(
-                            current = phone.type.displayName,
-                            options = PhoneType.entries.map { it.displayName },
-                            onSelect = { i -> viewModel.updatePhone(index, phone.copy(type = PhoneType.entries[i])) },
-                            modifier = Modifier.padding(top = 8.dp),
-                        )
-                        Spacer(Modifier.width(8.dp))
-                        FormTextField(
-                            value = phone.number,
-                            onValueChange = { viewModel.updatePhone(index, phone.copy(number = it)) },
-                            label = "电话号码",
-                            error = editor.validation.phoneError(index),
-                            modifier = Modifier.weight(1f),
-                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
-                        )
-                        RemoveButton(description = "删除此电话") { viewModel.removePhone(index) }
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 10.dp)
+                        .padding(bottom = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    val backInteraction = remember { MutableInteractionSource() }
+                    Box(
+                        modifier = Modifier
+                            .pressScale(backInteraction, pressedScale = 0.88f)
+                            .size(42.dp)
+                            .clip(CircleShape)
+                            .background(palette.surfaceAlt)
+                            .clickable(
+                                interactionSource = backInteraction,
+                                indication = LocalIndication.current,
+                                enabled = !editor.saving,
+                            ) {
+                                haptics.tick()
+                                viewModel.requestBackFromEditor()
+                            },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        AppIcon(kind = AppIconKind.Back, contentDescription = "返回", tint = palette.text)
                     }
-                }
-            }
-
-            // 邮箱
-            FormCard(title = "邮箱", actionLabel = "添加邮箱", onAction = viewModel::addEmail) {
-                if (draft.emails.isEmpty()) {
-                    EmptyHint("还没有邮箱，点击右上角「添加邮箱」")
-                }
-                draft.emails.forEachIndexed { index, email ->
-                    if (index > 0) Spacer(Modifier.height(8.dp))
-                    Row(verticalAlignment = Alignment.Top) {
-                        TypeSelector(
-                            current = email.type.displayName,
-                            options = EmailType.entries.map { it.displayName },
-                            onSelect = { i -> viewModel.updateEmail(index, email.copy(type = EmailType.entries[i])) },
-                            modifier = Modifier.padding(top = 8.dp),
-                        )
-                        Spacer(Modifier.width(8.dp))
-                        FormTextField(
-                            value = email.address,
-                            onValueChange = { viewModel.updateEmail(index, email.copy(address = it)) },
-                            label = "邮箱地址",
-                            error = editor.validation.emailError(index),
-                            modifier = Modifier.weight(1f),
-                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
-                        )
-                        RemoveButton(description = "删除此邮箱") { viewModel.removeEmail(index) }
-                    }
-                }
-            }
-
-            // 地址
-            FormCard(title = "地址", actionLabel = "添加地址", onAction = viewModel::addAddress) {
-                if (draft.addresses.isEmpty()) {
-                    EmptyHint("还没有地址，点击右上角「添加地址」")
-                }
-                draft.addresses.forEachIndexed { index, address ->
-                    if (index > 0) {
-                        Spacer(Modifier.height(8.dp))
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(1.dp)
-                                .background(palette.hairline),
-                        )
-                        Spacer(Modifier.height(8.dp))
-                    }
-                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                        TypeSelector(
-                            current = address.type.displayName,
-                            options = AddressType.entries.map { it.displayName },
-                            onSelect = { i -> viewModel.updateAddress(index, address.copy(type = AddressType.entries[i])) },
-                        )
-                        Spacer(Modifier.weight(1f))
-                        RemoveButton(description = "删除此地址", topPadding = false) { viewModel.removeAddress(index) }
-                    }
-                    Spacer(Modifier.height(4.dp))
-                    FormTextField(
-                        value = address.address,
-                        onValueChange = { viewModel.updateAddress(index, address.copy(address = it)) },
-                        label = "详细地址",
-                        singleLine = false,
-                        minLines = 2,
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        text = if (editor.isNew) "新建联系人" else "编辑联系人",
+                        style = MaterialTheme.typography.titleLarge,
+                        color = palette.text,
                     )
                 }
             }
 
-            // 生日与纪念日
-            FormCard(title = "生日与纪念日") {
-                EditorDateRow(
-                    label = "生日",
-                    date = draft.birthday,
-                    onClick = { pickerTarget = DateField.BIRTHDAY },
-                    onChange = viewModel::setBirthday,
-                )
-                Spacer(Modifier.height(8.dp))
-                EditorDateRow(
-                    label = "纪念日",
-                    date = draft.anniversary,
-                    onClick = { pickerTarget = DateField.ANNIVERSARY },
-                    onChange = viewModel::setAnniversary,
-                )
-            }
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .verticalScroll(rememberScrollState())
+                    .imePadding()
+                    .navigationBarsPadding()
+                    .padding(horizontal = 16.dp)
+                    .padding(top = 2.dp, bottom = 28.dp),
+            ) {
+                // 基本信息
+                FormCard {
+                    FormTextField(
+                        value = draft.name,
+                        onValueChange = viewModel::updateName,
+                        label = "姓名",
+                        error = editor.validation.nameError,
+                    )
+                    Spacer(Modifier.height(10.dp))
+                    FormTextField(
+                        value = draft.company,
+                        onValueChange = viewModel::updateCompany,
+                        label = "公司",
+                        error = editor.validation.companyError,
+                    )
+                    Spacer(Modifier.height(10.dp))
+                    FormTextField(
+                        value = draft.jobTitle,
+                        onValueChange = viewModel::updateJobTitle,
+                        label = "职位",
+                        error = editor.validation.jobTitleError,
+                    )
+                }
 
-            // 备注
-            FormCard(title = "备注") {
-                FormTextField(
-                    value = draft.note,
-                    onValueChange = viewModel::updateNote,
-                    label = "备注",
-                    singleLine = false,
-                    minLines = 3,
-                    error = editor.validation.noteError,
-                )
-            }
+                // 电话
+                FormCard(title = "电话", actionLabel = "添加电话", onAction = viewModel::addPhone) {
+                    if (draft.phones.isEmpty()) {
+                        EmptyHint("还没有电话，点击右上角「添加电话」")
+                    }
+                    draft.phones.forEachIndexed { index, phone ->
+                        if (index > 0) Spacer(Modifier.height(8.dp))
+                        Row(verticalAlignment = Alignment.Top) {
+                            TypeSelector(
+                                current = phone.type.displayName,
+                                options = PhoneType.entries.map { it.displayName },
+                                onSelect = { i -> viewModel.updatePhone(index, phone.copy(type = PhoneType.entries[i])) },
+                                modifier = Modifier.padding(top = 8.dp),
+                            )
+                            Spacer(Modifier.width(8.dp))
+                            FormTextField(
+                                value = phone.number,
+                                onValueChange = { viewModel.updatePhone(index, phone.copy(number = it)) },
+                                label = "电话号码",
+                                error = editor.validation.phoneError(index),
+                                modifier = Modifier.weight(1f),
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
+                            )
+                            RemoveButton(description = "删除此电话") { viewModel.removePhone(index) }
+                        }
+                    }
+                }
 
-            editor.validation.generalError?.let { message ->
-                Spacer(Modifier.height(12.dp))
+                // 邮箱
+                FormCard(title = "邮箱", actionLabel = "添加邮箱", onAction = viewModel::addEmail) {
+                    if (draft.emails.isEmpty()) {
+                        EmptyHint("还没有邮箱，点击右上角「添加邮箱」")
+                    }
+                    draft.emails.forEachIndexed { index, email ->
+                        if (index > 0) Spacer(Modifier.height(8.dp))
+                        Row(verticalAlignment = Alignment.Top) {
+                            TypeSelector(
+                                current = email.type.displayName,
+                                options = EmailType.entries.map { it.displayName },
+                                onSelect = { i -> viewModel.updateEmail(index, email.copy(type = EmailType.entries[i])) },
+                                modifier = Modifier.padding(top = 8.dp),
+                            )
+                            Spacer(Modifier.width(8.dp))
+                            FormTextField(
+                                value = email.address,
+                                onValueChange = { viewModel.updateEmail(index, email.copy(address = it)) },
+                                label = "邮箱地址",
+                                error = editor.validation.emailError(index),
+                                modifier = Modifier.weight(1f),
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
+                            )
+                            RemoveButton(description = "删除此邮箱") { viewModel.removeEmail(index) }
+                        }
+                    }
+                }
+
+                // 地址
+                FormCard(title = "地址", actionLabel = "添加地址", onAction = viewModel::addAddress) {
+                    if (draft.addresses.isEmpty()) {
+                        EmptyHint("还没有地址，点击右上角「添加地址」")
+                    }
+                    draft.addresses.forEachIndexed { index, address ->
+                        if (index > 0) {
+                            Spacer(Modifier.height(8.dp))
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(1.dp)
+                                    .background(palette.hairline),
+                            )
+                            Spacer(Modifier.height(8.dp))
+                        }
+                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                            TypeSelector(
+                                current = address.type.displayName,
+                                options = AddressType.entries.map { it.displayName },
+                                onSelect = { i -> viewModel.updateAddress(index, address.copy(type = AddressType.entries[i])) },
+                            )
+                            Spacer(Modifier.weight(1f))
+                            RemoveButton(description = "删除此地址", topPadding = false) { viewModel.removeAddress(index) }
+                        }
+                        Spacer(Modifier.height(4.dp))
+                        FormTextField(
+                            value = address.address,
+                            onValueChange = { viewModel.updateAddress(index, address.copy(address = it)) },
+                            label = "详细地址",
+                            singleLine = false,
+                            minLines = 2,
+                        )
+                    }
+                }
+
+                // 生日与纪念日
+                FormCard(title = "生日与纪念日") {
+                    EditorDateRow(
+                        label = "生日",
+                        date = draft.birthday,
+                        onClick = { pickerTarget = DateField.BIRTHDAY },
+                        onChange = viewModel::setBirthday,
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    EditorDateRow(
+                        label = "纪念日",
+                        date = draft.anniversary,
+                        onClick = { pickerTarget = DateField.ANNIVERSARY },
+                        onChange = viewModel::setAnniversary,
+                    )
+                }
+
+                // 备注
+                FormCard(title = "备注") {
+                    FormTextField(
+                        value = draft.note,
+                        onValueChange = viewModel::updateNote,
+                        label = "备注",
+                        singleLine = false,
+                        minLines = 3,
+                        error = editor.validation.noteError,
+                    )
+                }
+
+                AnimatedVisibility(
+                    visible = editor.validation.generalError != null,
+                    enter = fadeIn() + expandVertically(),
+                    exit = fadeOut() + shrinkVertically(),
+                ) {
+                    Text(
+                        text = editor.validation.generalError.orEmpty(),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = palette.danger,
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(top = 12.dp),
+                    )
+                }
+
+                Spacer(Modifier.height(18.dp))
+                val saveInteraction = remember { MutableInteractionSource() }
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .pressScale(saveInteraction, pressedScale = 0.97f)
+                        .height(54.dp)
+                        .shadow(
+                            elevation = 10.dp,
+                            shape = ContactsShapes.Pill,
+                            clip = false,
+                            ambientColor = palette.accent.copy(alpha = 0.35f),
+                            spotColor = palette.accent.copy(alpha = 0.45f),
+                        )
+                        .clip(ContactsShapes.Pill)
+                        .background(if (editor.saving) palette.accent.copy(alpha = 0.65f) else palette.accent)
+                        .clickable(
+                            interactionSource = saveInteraction,
+                            indication = LocalIndication.current,
+                            enabled = !editor.saving,
+                        ) {
+                            haptics.tick()
+                            viewModel.requestSave()
+                        },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    if (editor.saving) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            CircularProgressIndicator(
+                                color = palette.onAccent,
+                                strokeWidth = 2.dp,
+                                modifier = Modifier.size(18.dp),
+                            )
+                            Spacer(Modifier.width(8.dp))
+                            Text("正在保存…", style = MaterialTheme.typography.titleSmall, color = palette.onAccent)
+                        }
+                    } else {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            AppIcon(
+                                kind = AppIconKind.Check,
+                                contentDescription = null,
+                                modifier = Modifier.size(17.dp),
+                                tint = palette.onAccent,
+                                strokeWidth = 2.4.dp,
+                            )
+                            Spacer(Modifier.width(7.dp))
+                            Text("保存", style = MaterialTheme.typography.titleSmall, color = palette.onAccent)
+                        }
+                    }
+                }
+                Spacer(Modifier.height(10.dp))
                 Text(
-                    text = message,
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = palette.danger,
+                    text = "保存前会再次确认；联系人只保存在本机系统通讯录中。",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = palette.muted,
                     textAlign = TextAlign.Center,
                     modifier = Modifier.fillMaxWidth(),
                 )
             }
-
-            Spacer(Modifier.height(18.dp))
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(52.dp)
-                    .clip(ContactsShapes.Pill)
-                    .background(if (editor.saving) palette.accent.copy(alpha = 0.65f) else palette.accent)
-                    .clickable(enabled = !editor.saving, onClick = viewModel::requestSave),
-                contentAlignment = Alignment.Center,
-            ) {
-                if (editor.saving) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        CircularProgressIndicator(
-                            color = palette.onAccent,
-                            strokeWidth = 2.dp,
-                            modifier = Modifier.size(18.dp),
-                        )
-                        Spacer(Modifier.width(8.dp))
-                        Text("正在保存…", style = MaterialTheme.typography.titleSmall, color = palette.onAccent)
-                    }
-                } else {
-                    Text("保存", style = MaterialTheme.typography.titleSmall, color = palette.onAccent)
-                }
-            }
-            Spacer(Modifier.height(10.dp))
-            Text(
-                text = "保存前会再次确认；联系人只保存在本机系统通讯录中。",
-                style = MaterialTheme.typography.bodySmall,
-                color = palette.muted,
-                textAlign = TextAlign.Center,
-                modifier = Modifier.fillMaxWidth(),
-            )
         }
     }
 
@@ -313,6 +394,7 @@ fun ContactEditorScreen(editor: EditorUiState, viewModel: ContactsViewModel) {
             )
             DatePickerDialog(
                 onDismissRequest = { pickerTarget = null },
+                shape = RoundedCornerShape(28.dp),
                 confirmButton = {
                     TextButton(
                         onClick = {
@@ -326,6 +408,7 @@ fun ContactEditorScreen(editor: EditorUiState, viewModel: ContactsViewModel) {
                                     DateField.ANNIVERSARY -> viewModel.setAnniversary(result)
                                 }
                             }
+                            haptics.confirm()
                             pickerTarget = null
                         },
                     ) {
@@ -370,12 +453,16 @@ private fun FormCard(
     content: @Composable ColumnScope.() -> Unit,
 ) {
     val palette = LocalContactsPalette.current
+    val haptics = rememberContactsHaptics()
     Column(
         modifier = Modifier
             .fillMaxWidth()
             .padding(top = 12.dp)
+            .animateContentSize(
+                animationSpec = spring(dampingRatio = 0.85f, stiffness = Spring.StiffnessMediumLow),
+            )
             .clip(ContactsShapes.Card)
-            .background(palette.surface)
+            .background(palette.surfaceAlt)
             .padding(horizontal = 14.dp, vertical = 12.dp),
     ) {
         if (title != null) {
@@ -386,16 +473,26 @@ private fun FormCard(
                 Text(
                     text = title,
                     style = MaterialTheme.typography.labelLarge,
-                    color = palette.muted,
+                    fontWeight = FontWeight.SemiBold,
+                    color = palette.text,
                     modifier = Modifier.weight(1f),
                 )
                 if (actionLabel != null && onAction != null) {
+                    val actionInteraction = remember { MutableInteractionSource() }
                     Row(
                         modifier = Modifier
+                            .pressScale(actionInteraction, pressedScale = 0.93f)
                             .clip(ContactsShapes.Pill)
                             .background(palette.accentSoft)
-                            .clickable(onClick = onAction)
-                            .padding(horizontal = 10.dp, vertical = 5.dp),
+                            .clickable(
+                                interactionSource = actionInteraction,
+                                indication = LocalIndication.current,
+                                onClick = {
+                                    haptics.tick()
+                                    onAction()
+                                },
+                            )
+                            .padding(horizontal = 11.dp, vertical = 6.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         AppIcon(
@@ -403,7 +500,7 @@ private fun FormCard(
                             contentDescription = null,
                             modifier = Modifier.size(13.dp),
                             tint = palette.onAccentSoft,
-                            strokeWidth = 2.dp,
+                            strokeWidth = 2.2.dp,
                         )
                         Spacer(Modifier.width(3.dp))
                         Text(text = actionLabel, style = MaterialTheme.typography.labelMedium, color = palette.onAccentSoft)
@@ -448,11 +545,11 @@ private fun FormTextField(
             errorTextColor = palette.text,
             focusedContainerColor = palette.surface,
             unfocusedContainerColor = palette.surface,
-            errorContainerColor = palette.surface,
+            errorContainerColor = palette.dangerSoft,
             cursorColor = palette.accent,
             errorCursorColor = palette.danger,
             focusedBorderColor = palette.accent,
-            unfocusedBorderColor = palette.muted.copy(alpha = 0.45f),
+            unfocusedBorderColor = palette.muted.copy(alpha = 0.28f),
             errorBorderColor = palette.danger,
             focusedLabelColor = palette.onAccentSoft,
             unfocusedLabelColor = palette.muted,
@@ -472,14 +569,24 @@ private fun TypeSelector(
     modifier: Modifier = Modifier,
 ) {
     val palette = LocalContactsPalette.current
+    val haptics = rememberContactsHaptics()
+    val interaction = remember { MutableInteractionSource() }
     var expanded by remember { mutableStateOf(false) }
     Box(modifier) {
         Row(
             modifier = Modifier
+                .pressScale(interaction, pressedScale = 0.93f)
                 .height(40.dp)
                 .clip(ContactsShapes.Control)
-                .background(palette.surfaceAlt)
-                .clickable { expanded = true }
+                .background(palette.surface)
+                .border(1.dp, palette.hairline, ContactsShapes.Control)
+                .clickable(
+                    interactionSource = interaction,
+                    indication = LocalIndication.current,
+                ) {
+                    haptics.tick()
+                    expanded = true
+                }
                 .padding(start = 10.dp, end = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
@@ -500,6 +607,7 @@ private fun TypeSelector(
         DropdownMenu(
             expanded = expanded,
             onDismissRequest = { expanded = false },
+            shape = ContactsShapes.Menu,
             containerColor = palette.surface,
         ) {
             options.forEachIndexed { index, option ->
@@ -513,6 +621,7 @@ private fun TypeSelector(
                         )
                     },
                     onClick = {
+                        haptics.tick()
                         expanded = false
                         onSelect(index)
                     },
@@ -529,12 +638,21 @@ private fun RemoveButton(
     onClick: () -> Unit,
 ) {
     val palette = LocalContactsPalette.current
+    val haptics = rememberContactsHaptics()
+    val interaction = remember { MutableInteractionSource() }
     Box(
         modifier = Modifier
             .padding(top = if (topPadding) 8.dp else 0.dp)
+            .pressScale(interaction, pressedScale = 0.86f)
             .size(40.dp)
             .clip(CircleShape)
-            .clickable(onClick = onClick),
+            .clickable(
+                interactionSource = interaction,
+                indication = LocalIndication.current,
+            ) {
+                haptics.tick()
+                onClick()
+            },
         contentAlignment = Alignment.Center,
     ) {
         AppIcon(
@@ -565,17 +683,28 @@ private fun EditorDateRow(
     onChange: (ContactDate?) -> Unit,
 ) {
     val palette = LocalContactsPalette.current
+    val haptics = rememberContactsHaptics()
+    val rowInteraction = remember { MutableInteractionSource() }
+    val clearInteraction = remember { MutableInteractionSource() }
     Column(
         modifier = Modifier
             .fillMaxWidth()
             .clip(ContactsShapes.Control)
-            .background(palette.surfaceAlt)
+            .background(palette.surface)
+            .border(1.dp, palette.hairline, ContactsShapes.Control)
             .padding(horizontal = 12.dp, vertical = 6.dp),
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .clickable(onClick = onClick)
+                .clip(RoundedCornerShape(12.dp))
+                .clickable(
+                    interactionSource = rowInteraction,
+                    indication = LocalIndication.current,
+                ) {
+                    haptics.tick()
+                    onClick()
+                }
                 .padding(vertical = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
@@ -591,9 +720,17 @@ private fun EditorDateRow(
             if (date != null) {
                 Box(
                     modifier = Modifier
+                        .pressScale(clearInteraction, pressedScale = 0.84f)
                         .size(28.dp)
                         .clip(CircleShape)
-                        .clickable { onChange(null) },
+                        .background(palette.surfaceAlt)
+                        .clickable(
+                            interactionSource = clearInteraction,
+                            indication = LocalIndication.current,
+                        ) {
+                            haptics.tick()
+                            onChange(null)
+                        },
                     contentAlignment = Alignment.Center,
                 ) {
                     AppIcon(
@@ -626,6 +763,7 @@ private fun EditorDateRow(
                 Switch(
                     checked = date.year == null,
                     onCheckedChange = { checked ->
+                        haptics.tick()
                         val year = if (checked) null else LocalDate.now().year
                         onChange(date.copy(year = year))
                     },
