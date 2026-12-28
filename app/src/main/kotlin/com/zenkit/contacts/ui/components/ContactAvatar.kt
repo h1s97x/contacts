@@ -7,8 +7,11 @@ import android.graphics.ImageDecoder
 import android.net.Uri
 import android.os.Build
 import android.util.LruCache
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.size
@@ -23,9 +26,12 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -34,6 +40,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.zenkit.contacts.domain.format.ContactDisplay
+import com.zenkit.contacts.ui.theme.LocalContactsPalette
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlin.math.roundToInt
@@ -61,7 +68,10 @@ object AvatarColors {
     }
 }
 
-/** 联系人头像：有照片显示照片，否则显示姓名缩写圆底。 */
+/**
+ * 联系人头像：有照片时在彩色首字底上淡入照片，否则显示统一的渐变首字圆底。
+ * 列表（44dp）、详情（104dp）与编辑页共用同一套样式：柔和渐变底 + 细白描边。
+ */
 @Composable
 fun ContactAvatar(
     name: String,
@@ -69,6 +79,7 @@ fun ContactAvatar(
     size: Dp,
     modifier: Modifier = Modifier,
 ) {
+    val palette = LocalContactsPalette.current
     val context = LocalContext.current
     val sizePx = with(LocalDensity.current) { size.roundToPx() }
     var bitmap by remember(photoUri, sizePx) { mutableStateOf<ImageBitmap?>(null) }
@@ -80,28 +91,56 @@ fun ContactAvatar(
             bitmap = withContext(Dispatchers.IO) { ContactPhotoLoader.load(context, uri, sizePx) }
         }
     }
+
+    val base = AvatarColors.forName(name)
+    val gradient = remember(base) {
+        Brush.linearGradient(
+            colors = listOf(
+                lerp(base, Color.White, 0.16f),
+                base,
+                lerp(base, Color.Black, 0.20f),
+            ),
+        )
+    }
+    val initials = remember(name) { ContactDisplay.initials(name) }
+    val initialsSize = remember(size, initials) {
+        (size.value * if (initials.length >= 2) 0.32f else 0.38f).sp
+    }
+    val photoAlpha by animateFloatAsState(
+        targetValue = if (bitmap != null) 1f else 0f,
+        animationSpec = tween(durationMillis = 220),
+        label = "avatarPhoto",
+    )
+
     Box(
         modifier = modifier
             .size(size)
             .clip(CircleShape)
-            .background(AvatarColors.forName(name)),
+            .background(gradient)
+            .border(
+                width = 1.dp,
+                color = Color.White.copy(alpha = if (palette.isDark) 0.16f else 0.32f),
+                shape = CircleShape,
+            ),
         contentAlignment = Alignment.Center,
     ) {
+        Text(
+            text = initials,
+            color = Color.White,
+            fontWeight = FontWeight.SemiBold,
+            fontSize = initialsSize,
+            lineHeight = initialsSize * 1.08f,
+            maxLines = 1,
+        )
         val image = bitmap
         if (image != null) {
             Image(
                 bitmap = image,
                 contentDescription = null,
                 contentScale = ContentScale.Crop,
-                modifier = Modifier.fillMaxSize(),
-            )
-        } else {
-            Text(
-                text = ContactDisplay.initials(name),
-                color = Color.White,
-                fontWeight = FontWeight.SemiBold,
-                fontSize = (size.value * 0.36f).sp,
-                maxLines = 1,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .graphicsLayer { alpha = photoAlpha },
             )
         }
     }
