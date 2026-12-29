@@ -556,7 +556,7 @@ class ContactsViewModel(
                         it.copy(
                             editor = null,
                             screen = ContactsScreen.DETAIL,
-                            detail = DetailUiState(contactId = id, loading = true),
+                            detail = detailStateFor(it, id),
                         )
                     }
                     _events.tryEmit(ContactsEvent.Message("已保存修改"))
@@ -877,17 +877,21 @@ class ContactsViewModel(
     fun selectTab(tab: MainTab) {
         if (_state.value.batchBusy) return
         _state.update {
-            it.copy(
+            val reset = it.copy(
                 tab = tab,
                 subPage = SubPage.NONE,
                 selecting = false,
                 selection = emptySet(),
                 dialPadOpen = false,
+                callQuery = "",
+                callFilter = CallFilter.ALL,
                 groupTitle = null,
                 groupMemberIds = emptyList(),
                 groupIsVip = false,
                 screen = if (it.screen == ContactsScreen.EDITOR) it.screen else ContactsScreen.LIST,
             )
+            // 切换 Tab 时清掉上一页残留的搜索/筛选，并同步重建分组，避免被不可见的条件继续过滤
+            if (reset.query.isBlank() && !reset.starredOnly) reset else reset.withFilter(query = "", starredOnly = false)
         }
         if (tab == MainTab.CALLS) syncCallPermission(loadDataIfGranted = true)
     }
@@ -986,7 +990,7 @@ class ContactsViewModel(
     fun addVip(id: Long) {
         if (id in _state.value.vipIds) return
         val next = _state.value.vipIds + id
-        environment.putStringPref(KEY_VIP_IDS, next.joinToString(SEP))
+        environment.putStringPref(KEY_VIP_IDS, next.joinToString(","))
         _state.update { st ->
             st.copy(
                 vipIds = next,
@@ -997,7 +1001,7 @@ class ContactsViewModel(
 
     fun removeVip(id: Long) {
         val next = _state.value.vipIds - id
-        environment.putStringPref(KEY_VIP_IDS, next.joinToString(SEP))
+        environment.putStringPref(KEY_VIP_IDS, next.joinToString(","))
         _state.update { st ->
             st.copy(
                 vipIds = next,
@@ -1088,11 +1092,8 @@ class ContactsViewModel(
     }
 
     fun retryCallLog() {
-        if (callLogSource.hasReadPermission()) {
-            loadCallLog(showLoading = true)
-        } else {
-            syncCallPermission(loadDataIfGranted = true)
-        }
+        // 统一走权限同步：授权后补加载，未授权则落到需求/被拒状态引导
+        syncCallPermission(loadDataIfGranted = true)
     }
 
     fun onCallFilterChange(filter: CallFilter) {
@@ -1344,7 +1345,7 @@ class ContactsViewModel(
 private const val SEP = "\u001F"
 
 private fun parseIds(raw: String): Set<Long> =
-    raw.split(',').mapNotNull { it.trim().toLongOrNull() }.toSet()
+    raw.split(',', '\u001F').mapNotNull { it.trim().toLongOrNull() }.toSet()
 
 private fun encodeFields(vararg fields: String): String =
     fields.joinToString(SEP) { it.replace(SEP, " ").replace("\n", " ") }

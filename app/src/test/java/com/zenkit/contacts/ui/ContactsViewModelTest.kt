@@ -1169,6 +1169,210 @@ class ContactsViewModelTest {
         assertEquals(1L, vm.state.value.detail?.contactId)
         assertEquals("张三", vm.state.value.detail?.contact?.displayName)
     }
+
+    // ---------- 健壮性回归 ----------
+
+    @Test
+    fun vipIdsPersistAcrossRestartAndParseLegacySeparator() = runVm {
+        loadWith(Contact(id = 1, name = "张三"), Contact(id = 2, name = "李四"))
+        vm.addVip(1)
+        vm.addVip(2)
+        vm.removeVip(2)
+        assertEquals("1", env.strings["vip_contact_ids"])
+
+        // 模拟进程重建：新实例从本机偏好恢复 VIP
+        val restored = ContactsViewModel(repo, env, dispatcher)
+        assertEquals(setOf(1L), restored.state.value.vipIds)
+
+        // 兼容旧版以 \u001F 分隔写入的数据
+        env.strings["vip_contact_ids"] = "1\u001F2"
+        val legacy = ContactsViewModel(repo, env, dispatcher)
+        assertEquals(setOf(1L, 2L), legacy.state.value.vipIds)
+
+        // 脏数据不导致崩溃
+        env.strings["vip_contact_ids"] = "1, ,abc,\u001F3"
+        assertEquals(setOf(1L, 3L), ContactsViewModel(repo, env, dispatcher).state.value.vipIds)
+    }
+
+    @Test
+    fun editSaveKeepsEmergencyAndMedicalInfo() = runVm {
+        loadWith(Contact(id = 1, name = "张三", phones = listOf(ContactPhone("13800138000"))))
+        vm.openContact(1)
+        advanceUntilIdle()
+        vm.saveEmergency(1, EmergencyInfo("王女士", "母亲", "13800000000"))
+        vm.saveMedical(1, MedicalInfo(bloodType = "A 型", allergies = "青霉素"))
+
+        vm.editContact()
+        vm.updateCompany("极光科技")
+        vm.requestSave()
+        vm.confirmDialog()
+        advanceUntilIdle()
+
+        assertEquals(ContactsScreen.DETAIL, vm.state.value.screen)
+        val detail = vm.state.value.detail!!
+        assertFalse(detail.loading)
+        assertEquals("极光科技", detail.contact?.company)
+        assertEquals("王女士", detail.emergency.name)
+        assertEquals("母亲", detail.emergency.relation)
+        assertEquals("A 型", detail.medical.bloodType)
+        assertEquals("青霉素", detail.medical.allergies)
+    }
+
+    @Test
+    fun mergeFailureResetsBusyAndReportsMessage() = runVm {
+        loadWith(
+            Contact(id = 1, name = "张三", phones = listOf(ContactPhone("13800138000"))),
+            Contact(id = 2, name = "张三", phones = listOf(ContactPhone("13800138000"))),
+        )
+        repo.mergeError = IllegalStateException("boom")
+        vm.requestMerge("张三", listOf(1L, 2L))
+        vm.confirmDialog()
+        advanceUntilIdle()
+        assertFalse(vm.state.value.mergeBusy)
+        assertEquals("合并失败，请稍后重试", messages().last())
+        assertEquals(2, vm.state.value.visibleCount)
+
+        // 失败后可再次发起合并；可读的写入异常直接透出原因
+        repo.mergeError = ContactWriteException("系统不支持合并")
+        vm.requestMerge("张三", listOf(1L, 2L))
+        assertNotNull(vm.state.value.confirm)
+        vm.confirmDialog()
+        advanceUntilIdle()
+        assertFalse(vm.state.value.mergeBusy)
+        assertEquals("系统不支持合并", messages().last())
+    }
+
+    @Test
+    fun switchTabClearsInvisibleQueryAndCallFilters() = runVm {
+        loadWith(Contact(id = 1, name = "张三"), Contact(id = 2, name = "李四"))
+        vm.onQueryChange("张")
+        assertEquals(1, vm.state.value.visibleCount)
+        vm.selectTab(MainTab.CALLS)
+        assertEquals("", vm.state.value.query)
+        assertFalse(vm.state.value.starredOnly)
+        assertEquals(2, vm.state.value.visibleCount)
+        assertEquals(2, vm.state.value.sections.sumOf { it.contacts.size })
+
+        vm.onCallQueryChange("10086")
+        vm.onCallFilterChange(CallFilter.MISSED)
+        vm.selectTab(MainTab.CONTACTS)
+        assertEquals("", vm.state.value.callQuery)
+        assertEquals(CallFilter.ALL, vm.state.value.callFilter)
+    }
+
+    @Test
+    fun simLoadFailureShowsEmptyLoadedState() = runVm {
+        loadWith(Contact(id = 1, name = "张三"))
+        repo.simError = IllegalStateException("无 SIM 卡")
+        vm.openSubPage(SubPage.MANAGE_SIM)
+        assertTrue(vm.state.value.simLoading)
+        advanceUntilIdle()
+        val st = vm.state.value
+        assertFalse(st.simLoading)
+        assertTrue(st.simLoaded)
+        assertTrue(st.simContacts.isEmpty())
+
+        // 再次刷新恢复后能读到数据
+        repo.simError = null
+        repo.simContacts = listOf(ContactSummary(id = 100, displayName = "SIM 联系人", phones = listOf("13600136000")))
+        vm.refreshSimContacts()
+        advanceUntilIdle()
+        assertEquals(listOf("SIM 联系人"), vm.state.value.simContacts.map { it.displayName })
+    }
+
+    @Test
+    fun ownerCardMergesBlankLocalFieldsFromProfile() {
+        env.strings["my_card_name"] = "小明"
+        repo.ownerCard = MyCard(
+            name = "机主",
+            phone = "10086",
+            company = "系统",
+            email = "owner@example.com",
+            photoUri = "content://owner",
+        )
+        // 用写入本机偏好后新建的实例模拟重启
+        vm = ContactsViewModel(repo, env, dispatcher)
+        runVm {
+            loadWith(Contact(id = 1, name = "张三"))
+            val card = vm.state.value.myCard
+            assertEquals("小明", card.name)
+            assertEquals("10086", card.phone)
+            assertEquals("系统", card.company)
+            assertEquals("owner@example.com", card.email)
+            assertEquals("content://owner", card.photoUri)
+        }
+    }
+
+    @Test
+    fun saveSecurityExceptionShowsPermissionMessage() = runVm {
+        vm.newContact()
+        vm.updateName("无权限")
+        repo.createError = SecurityException("no write")
+        vm.requestSave()
+        vm.confirmDialog()
+        advanceUntilIdle()
+        assertNotNull(vm.state.value.editor)
+        assertFalse(vm.state.value.editor!!.saving)
+        assertEquals("没有修改联系人的权限，请在系统设置中允许后重试", messages().last())
+    }
+
+    @Test
+    fun dialPadInputIsCappedAt24CharsAndBackspaceOnEmptyIsSafe() = runVm {
+        vm.dialPadBackspace()
+        assertEquals("", vm.state.value.dialPadInput)
+        repeat(30) { vm.dialPadAppend("8") }
+        assertEquals(24, vm.state.value.dialPadInput.length)
+        assertEquals("8".repeat(24), vm.state.value.dialPadInput)
+        vm.dialPadBackspace()
+        assertEquals(23, vm.state.value.dialPadInput.length)
+        vm.dialPadClear()
+        assertEquals("", vm.state.value.dialPadInput)
+    }
+
+    @Test
+    fun callLogGrantAfterDetailOpenBackfillsRecentNumber() {
+        val source = FakeCallLogSource().apply {
+            calls = listOf(callEntry(1, "13800138000", CallDirection.OUTGOING))
+        }
+        vm = ContactsViewModel(repo, env, dispatcher, source)
+        runVm {
+            loadWith(Contact(id = 1, name = "张三", phones = listOf(ContactPhone("13800138000"))))
+            vm.openContact(1)
+            advanceUntilIdle()
+            assertNull(vm.state.value.detail?.recentNumber)
+
+            source.permission = true
+            vm.retryCallLog()
+            advanceUntilIdle()
+            assertEquals(CallPermissionState.GRANTED, vm.state.value.callPermission)
+            assertEquals("13800138000", vm.state.value.detail?.recentNumber)
+        }
+    }
+
+    @Test
+    fun detailHasNoRecentNumberWhenCallLogUnrelated() {
+        val source = FakeCallLogSource().apply {
+            permission = true
+            calls = listOf(callEntry(1, "10086", CallDirection.INCOMING))
+        }
+        vm = ContactsViewModel(repo, env, dispatcher, source)
+        runVm {
+            loadWith(Contact(id = 1, name = "张三", phones = listOf(ContactPhone("13800138000"))))
+            vm.openContact(1)
+            advanceUntilIdle()
+            assertNull(vm.state.value.detail?.recentNumber)
+            assertEquals(1, vm.state.value.callLog.size)
+        }
+    }
+
+    @Test
+    fun loadMoreIsNoopWhenEverythingRendered() = runVm {
+        loadWith(Contact(id = 1, name = "张三"), Contact(id = 2, name = "李四"))
+        val before = vm.state.value.renderLimit
+        assertFalse(vm.state.value.hasMore)
+        vm.loadMore()
+        assertEquals(before, vm.state.value.renderLimit)
+    }
 }
 
 private class FakeContactsEnvironment : ContactsEnvironment {
@@ -1251,6 +1455,7 @@ private class FakeContactsRepository : ContactsRepository {
     val summaryOverrides = HashMap<Long, ContactSummary>()
     var ownerCard: MyCard? = null
     var simContacts: List<ContactSummary> = emptyList()
+    var simError: Throwable? = null
     var simCalls = 0
     var mergeError: Throwable? = null
     val mergedGroups = ArrayList<List<Long>>()
@@ -1279,6 +1484,7 @@ private class FakeContactsRepository : ContactsRepository {
 
     override fun loadSimContacts(): List<ContactSummary> {
         simCalls += 1
+        simError?.let { throw it }
         return simContacts
     }
 
