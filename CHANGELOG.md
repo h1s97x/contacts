@@ -19,6 +19,7 @@ The format is based on Keep a Changelog.
 - 我的名片：异步加载或回写机主资料时仅同步用户尚未改动的字段，不再停留在空表单或覆盖输入。
 - `MainActivity` 仅在首次创建时消费外部跳转，旋转屏幕等配置变更重建不再重放链接覆盖当前界面。
 - vCard 导入达到 5000 张上限时不再多收第 5001 张，缺少 `END:VCARD` 的尾部残缺名片同样受上限约束。
+- 删除联系人（单条或批量全部成功）后清理仅绑定该联系人的本机数据（VIP、紧急联系人、医疗信息），避免系统 ID 复用时串号；批量操作循环不再吞掉协程取消。
 - 新增真机 / 模拟器验收步骤文档 `docs/ACCEPTANCE.md`，并在 `README` / `TODO` 中链接。
 
 ### Added
@@ -31,7 +32,7 @@ The format is based on Keep a Changelog.
 - 与「电话」应用联动：拨号统一走 `ACTION_DIAL`，优先显式打开 `com.zenkit.phone`，未安装时提示并回退系统默认拨号器；注册 intent-filter 支持 `content://com.android.contacts/contacts/lookup/...`、`content://com.android.contacts/contacts/<id>` 与 `zenkitcontact://contact/...`，`MainActivity` 处理冷启动与 `onNewIntent`，找不到联系人回退首页并提示。
 - 数据与状态层：`CallLogSource` / `AndroidCallLogSource`、`CallLogModels`、`CallLogFormatter`、`ContactGroups`（`SmartGroups` / `DuplicateFinder`）、`LocalModels`（`MyCard` / `EmergencyInfo` / `MedicalInfo`）、`ExternalContactLink`、`ContactIntents`；`ContactsUiState` / `ContactsViewModel` 新增通话、拨号盘、分组、管理设置、SIM、合并、紧急 / 医疗与外部链接处理。
 - 纯 Kotlin 二维码生成器 `domain/qr/QrCode`：字节模式 UTF-8、纠错等级 L、版本 1–15，无第三方依赖与网络。
-- 新增单测：`QrCodeTest` 6 条、`CallLogFormatterTest` 8 条、`ContactGroupsTest` 6 条、`ExternalContactLinkTest` 7 条；`ContactsViewModelTest` 扩充至 62 条（偏好 Fake、FakeCallLogSource、通话权限 / 加载 / 筛选 / 重试、拨号盘、切换 Tab、最近号码、号码定位、我的名片、VIP、显示设置、合并、SIM、紧急与医疗、外部跳转及健壮性回归）。
+- 新增单测：`QrCodeTest` 6 条、`CallLogFormatterTest` 8 条、`ContactGroupsTest` 6 条、`ExternalContactLinkTest` 7 条；`ContactsViewModelTest` 扩充至 65 条（偏好 Fake、FakeCallLogSource、通话权限 / 加载 / 筛选 / 重试、拨号盘、切换 Tab、最近号码、号码定位、我的名片、VIP、显示设置、合并、SIM、紧急与医疗、外部跳转及健壮性回归）。
 - 搜索支持全拼、首字母与全拼混输、从姓名任意字起始匹配；新增 `domain/index/PinyinTable`（GB2312 一级字库 3755 字无声调音节区间表）与常见多音字姓氏 / 人名异读（曾、单、解、长、乐、仇、区、查、沈等），零网络与第三方依赖。
 - vCard 读写核心 `domain/vcard/VCard`：写出 vCard 3.0（FN / N / ORG / TITLE / TEL / EMAIL / ADR / BDAY / X-ANNIVERSARY / NOTE，CRLF 行尾）；解析兼容 2.1 / 3.0 / 4.0（折行、Quoted-Printable 含 GBK 等字符集、转义、组名前缀、大小写不敏感、日期多格式、非法 UTF-8 回退 GBK、去 UTF-8 BOM），跳过空名片或无效名片，清洗后单次导入上限 5000 张、单文件上限 16 MB。
 - 分享联系人：详情页分享按钮生成单张 vCard 交给系统分享面板，优先 `text/x-vcard`，无接收方时退回纯文本。
@@ -52,7 +53,7 @@ The format is based on Keep a Changelog.
 
 ### Tests
 
-- 引入 `kotlinx-coroutines-test` 1.11.0 测试依赖；`:app:testDebugUnitTest` 185 条单测全部通过（15 个测试文件，0 失败 / 0 跳过），`:app:assembleDebug` 通过。
+- 引入 `kotlinx-coroutines-test` 1.11.0 测试依赖；`:app:testDebugUnitTest` 188 条单测全部通过（15 个测试文件，0 失败 / 0 跳过），`:app:assembleDebug` 通过。
 
 ## [0.0.1] - 2026-12-29
 
