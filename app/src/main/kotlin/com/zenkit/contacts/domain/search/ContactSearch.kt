@@ -5,8 +5,8 @@ import com.zenkit.contacts.domain.index.Pinyin
 import com.zenkit.contacts.domain.model.ContactSummary
 
 /**
- * 联系人搜索：空格分词后每个关键字都需命中（姓名子串 / 拼音首字母前缀 / 号码片段 / 邮箱子串）。
- * 不支持全拼（如 "zhangsan"），仅支持首字母（"zs"）。
+ * 联系人搜索：空格分词后每个关键字都需命中（姓名子串 / 拼音 / 号码片段 / 邮箱子串）。
+ * 拼音支持首字母（"zs"）、全拼（"zhangsan"）与二者混输（"zhangs"），并识别常见多音字。
  */
 object ContactSearch {
 
@@ -31,9 +31,7 @@ object ContactSearch {
         if (name.lowercase().contains(token)) return true
 
         if (token.all { it in 'a'..'z' }) {
-            val upper = token.uppercase()
-            if (Pinyin.initials(name).startsWith(upper)) return true
-            if (name.trim().split(Regex("\\s+")).any { Pinyin.initials(it).startsWith(upper) }) return true
+            if (Pinyin.matchesLetters(name, token)) return true
         }
 
         if (token.all { it.isDigit() || it in "+-() " }) {

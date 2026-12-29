@@ -105,4 +105,30 @@ class ContactSearchTest {
         assertFalse(ContactSearch.matches(zhangSan, "不存在"))
         assertTrue(ContactSearch.matches(zhangSan, ""))
     }
+
+    @Test
+    fun fullPinyinAndMixedInputMatch() {
+        assertEquals(listOf("张三"), names("zhangsan"))
+        assertEquals(listOf("张三"), names("ZhangSan"))
+        assertEquals(listOf("张三"), names("zhangs"))
+        assertEquals(listOf("张三"), names("zhang"))
+        assertEquals(listOf("李四"), names("lisi"))
+        assertEquals(listOf("王五"), names("wangwu"))
+        assertEquals(listOf("张三"), names("张 zhangsan"))
+        assertTrue(names("zhangsanli").isEmpty())
+    }
+
+    @Test
+    fun polyphoneReadingsMatch() {
+        val names = listOf(
+            ContactSummary(id = 10, displayName = "曾小明"),
+            ContactSummary(id = 11, displayName = "单田芳"),
+            ContactSummary(id = 12, displayName = "乐乐"),
+        )
+        assertEquals(listOf("曾小明"), ContactSearch.filter(names, "zengxiaoming").map { it.displayName })
+        assertEquals(listOf("曾小明"), ContactSearch.filter(names, "ceng").map { it.displayName })
+        assertEquals(listOf("单田芳"), ContactSearch.filter(names, "shan").map { it.displayName })
+        assertEquals(listOf("单田芳"), ContactSearch.filter(names, "shantianfang").map { it.displayName })
+        assertEquals(listOf("乐乐"), ContactSearch.filter(names, "yueyue").map { it.displayName })
+    }
 }
