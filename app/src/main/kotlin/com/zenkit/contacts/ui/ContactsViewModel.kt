@@ -720,6 +720,62 @@ class ContactsViewModel(
         pendingExport = null
     }
 
+    // ---------- 头像 ----------
+
+    /** 用用户所选图片更换当前详情联系人的头像（缩放压缩为 JPEG 后写入系统通讯录）。 */
+    fun updatePhoto(uri: String) {
+        val contact = _state.value.detail?.contact ?: return
+        if (_state.value.photoBusy) return
+        _state.update { it.copy(photoBusy = true) }
+        viewModelScope.launch {
+            val result = io {
+                val jpeg = try {
+                    environment.loadAvatarJpeg(uri)
+                } catch (e: java.io.IOException) {
+                    throw ContactWriteException("无法读取所选图片", e)
+                }
+                repository.setPhoto(contact.id, jpeg)
+            }
+            result.onSuccess {
+                _state.update {
+                    it.copy(photoBusy = false).withPhotoChanged(contact.id)
+                }
+                _events.tryEmit(ContactsEvent.Message("已更换头像"))
+                loadSummaries(showLoading = false)
+                refreshDetail(contact.id, showLoading = false)
+            }.onFailure { e ->
+                _state.update { it.copy(photoBusy = false) }
+                _events.tryEmit(ContactsEvent.Message(errorMessage(e, "保存头像失败，请稍后重试")))
+            }
+        }
+    }
+
+    /** 移除当前详情联系人的头像。 */
+    fun removePhoto() {
+        val contact = _state.value.detail?.contact ?: return
+        if (_state.value.photoBusy) return
+        _state.update { it.copy(photoBusy = true) }
+        viewModelScope.launch {
+            val result = io { repository.clearPhoto(contact.id) }
+            result.onSuccess {
+                _state.update {
+                    it.copy(photoBusy = false).withPhotoChanged(contact.id)
+                }
+                _events.tryEmit(ContactsEvent.Message("已移除头像"))
+                loadSummaries(showLoading = false)
+                refreshDetail(contact.id, showLoading = false)
+            }.onFailure { e ->
+                _state.update { it.copy(photoBusy = false) }
+                _events.tryEmit(ContactsEvent.Message(errorMessage(e, "移除头像失败，请稍后重试")))
+            }
+        }
+    }
+
+    private fun ContactsUiState.withPhotoChanged(contactId: Long): ContactsUiState {
+        val next = (photoVersions[contactId] ?: 0L) + 1L
+        return copy(photoVersions = photoVersions + (contactId to next))
+    }
+
     // ---------- 工具 ----------
 
     private fun ContactsUiState.withContacts(list: List<ContactSummary>): ContactsUiState {

@@ -374,6 +374,7 @@ fun ContactListScreen(state: ContactsUiState, viewModel: ContactsViewModel) {
                                         val animateIn = animatedIds.add(contact.id)
                                         ContactRow(
                                             contact = contact,
+                                            photoVersion = state.photoVersions[contact.id] ?: 0L,
                                             shape = shape,
                                             selectionMode = selectionMode,
                                             selected = contact.id in state.selection,
@@ -919,6 +920,7 @@ private fun SectionHeader(key: String, count: Int) {
 @Composable
 private fun ContactRow(
     contact: ContactSummary,
+    photoVersion: Long,
     shape: Shape,
     selectionMode: Boolean,
     selected: Boolean,
@@ -978,7 +980,7 @@ private fun ContactRow(
                 Spacer(Modifier.width(10.dp))
             }
         }
-        ContactAvatar(name = contact.displayName, photoUri = contact.photoUri, size = 44.dp)
+        ContactAvatar(name = contact.displayName, photoUri = contact.photoUri, size = 44.dp, version = photoVersion)
         Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f)) {
             Text(

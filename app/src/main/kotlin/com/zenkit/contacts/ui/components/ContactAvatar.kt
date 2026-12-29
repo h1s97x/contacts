@@ -78,17 +78,18 @@ fun ContactAvatar(
     photoUri: String?,
     size: Dp,
     modifier: Modifier = Modifier,
+    version: Long = 0L,
 ) {
     val palette = LocalContactsPalette.current
     val context = LocalContext.current
     val sizePx = with(LocalDensity.current) { size.roundToPx() }
-    var bitmap by remember(photoUri, sizePx) { mutableStateOf<ImageBitmap?>(null) }
-    LaunchedEffect(photoUri, sizePx) {
+    var bitmap by remember(photoUri, sizePx, version) { mutableStateOf<ImageBitmap?>(null) }
+    LaunchedEffect(photoUri, sizePx, version) {
         val uri = photoUri
         if (uri.isNullOrEmpty()) {
             bitmap = null
         } else {
-            bitmap = withContext(Dispatchers.IO) { ContactPhotoLoader.load(context, uri, sizePx) }
+            bitmap = withContext(Dispatchers.IO) { ContactPhotoLoader.load(context, uri, sizePx, version) }
         }
     }
 
@@ -157,9 +158,9 @@ object ContactPhotoLoader {
         cache.evictAll()
     }
 
-    fun load(context: Context, uriString: String, maxSizePx: Int): ImageBitmap? {
+    fun load(context: Context, uriString: String, maxSizePx: Int, version: Long = 0L): ImageBitmap? {
         val target = maxSizePx.coerceAtLeast(32)
-        val key = "$uriString@$target"
+        val key = "$uriString@$target#$version"
         cache.get(key)?.let { return it }
         val bitmap = runCatching { decode(context, Uri.parse(uriString), target) }.getOrNull() ?: return null
         val image = bitmap.asImageBitmap()

@@ -10,6 +10,7 @@ import android.provider.ContactsContract.CommonDataKinds.Event
 import android.provider.ContactsContract.CommonDataKinds.Note
 import android.provider.ContactsContract.CommonDataKinds.Organization
 import android.provider.ContactsContract.CommonDataKinds.Phone
+import android.provider.ContactsContract.CommonDataKinds.Photo
 import android.provider.ContactsContract.CommonDataKinds.StructuredName
 import android.provider.ContactsContract.CommonDataKinds.StructuredPostal
 import android.provider.ContactsContract.Contacts
@@ -255,6 +256,36 @@ class SystemContactsRepository(context: Context) : ContactsRepository {
                 arrayOf(id.toString()),
             )
             if (rows <= 0) throw ContactWriteException("联系人不存在或已被删除")
+        }
+    }
+
+    override fun setPhoto(id: Long, jpeg: ByteArray) {
+        runCatchingWrite("保存头像失败") {
+            val rawId = findEditableRawContact(id) ?: throw ContactWriteException("联系人不存在或已被删除")
+            val ops = ArrayList<ContentProviderOperation>()
+            ops += ContentProviderOperation.newDelete(Data.CONTENT_URI)
+                .withSelection(
+                    "${Data.RAW_CONTACT_ID}=? AND ${Data.MIMETYPE}=?",
+                    arrayOf(rawId.toString(), Photo.CONTENT_ITEM_TYPE),
+                )
+                .build()
+            ops += ContentProviderOperation.newInsert(Data.CONTENT_URI)
+                .withValue(Data.RAW_CONTACT_ID, rawId)
+                .withValue(Data.MIMETYPE, Photo.CONTENT_ITEM_TYPE)
+                .withValue(Photo.PHOTO, jpeg)
+                .build()
+            resolver.applyBatch(ContactsContract.AUTHORITY, ops)
+        }
+    }
+
+    override fun clearPhoto(id: Long) {
+        runCatchingWrite("移除头像失败") {
+            val rawId = findEditableRawContact(id) ?: throw ContactWriteException("联系人不存在或已被删除")
+            resolver.delete(
+                Data.CONTENT_URI,
+                "${Data.RAW_CONTACT_ID}=? AND ${Data.MIMETYPE}=?",
+                arrayOf(rawId.toString(), Photo.CONTENT_ITEM_TYPE),
+            )
         }
     }
 

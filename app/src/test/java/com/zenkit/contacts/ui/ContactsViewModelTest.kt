@@ -670,12 +670,85 @@ class ContactsViewModelTest {
         assertEquals(ContactsUiState.PAGE_SIZE, vm.state.value.renderLimit)
         assertEquals(80, vm.state.value.displaySections.sumOf { it.contacts.size })
     }
+
+    // ---------- 头像 ----------
+
+    @Test
+    fun updatePhotoWritesJpegAndRefreshesDetailAndList() = runVm {
+        loadWith(Contact(id = 1, name = "张三"))
+        vm.openContact(1)
+        advanceUntilIdle()
+        env.avatarImages["content://picker/1"] = byteArrayOf(1, 2, 3)
+
+        vm.updatePhoto("content://picker/1")
+        assertTrue(vm.state.value.photoBusy)
+        advanceUntilIdle()
+
+        assertFalse(vm.state.value.photoBusy)
+        assertEquals(1L, vm.state.value.photoVersions[1L])
+        assertEquals("content://avatar/1?t=3", vm.state.value.detail?.contact?.photoUri)
+        assertEquals("content://avatar/1?t=3", vm.state.value.allContacts.single().photoUri)
+        assertEquals("已更换头像", messages().last())
+    }
+
+    @Test
+    fun updatePhotoRejectsUnreadableImage() = runVm {
+        loadWith(Contact(id = 1, name = "张三"))
+        vm.openContact(1)
+        advanceUntilIdle()
+
+        vm.updatePhoto("content://picker/missing")
+        advanceUntilIdle()
+        assertFalse(vm.state.value.photoBusy)
+        assertEquals("无法读取所选图片", messages().last())
+        assertNull(vm.state.value.detail?.contact?.photoUri)
+        assertTrue(vm.state.value.photoVersions.isEmpty())
+    }
+
+    @Test
+    fun removePhotoClearsPhotoAndBumpsVersion() = runVm {
+        loadWith(Contact(id = 1, name = "张三", photoUri = "content://avatar/1"))
+        vm.openContact(1)
+        advanceUntilIdle()
+
+        vm.removePhoto()
+        advanceUntilIdle()
+        assertFalse(vm.state.value.photoBusy)
+        assertNull(vm.state.value.detail?.contact?.photoUri)
+        assertNull(vm.state.value.allContacts.single().photoUri)
+        assertEquals(1L, vm.state.value.photoVersions[1L])
+        assertEquals("已移除头像", messages().last())
+    }
+
+    @Test
+    fun photoWriteFailureKeepsStateAndReportsError() = runVm {
+        loadWith(Contact(id = 1, name = "张三", photoUri = "content://avatar/1"))
+        vm.openContact(1)
+        advanceUntilIdle()
+        env.avatarImages["content://picker/1"] = byteArrayOf(9, 9)
+        repo.failPhoto = true
+
+        vm.updatePhoto("content://picker/1")
+        advanceUntilIdle()
+        assertEquals("保存头像失败", messages().last())
+        assertFalse(vm.state.value.photoBusy)
+        assertEquals("content://avatar/1", vm.state.value.detail?.contact?.photoUri)
+        assertTrue(vm.state.value.photoVersions.isEmpty())
+
+        vm.removePhoto()
+        advanceUntilIdle()
+        assertEquals("移除头像失败", messages().last())
+        assertFalse(vm.state.value.photoBusy)
+        assertEquals("content://avatar/1", vm.state.value.detail?.contact?.photoUri)
+        assertTrue(vm.state.value.photoVersions.isEmpty())
+    }
 }
 
 private class FakeContactsEnvironment : ContactsEnvironment {
     var permission = false
     var requested = false
     val documents = HashMap<String, String>()
+    val avatarImages = HashMap<String, ByteArray>()
     var writeResult = true
 
     override fun hasReadPermission(): Boolean = permission
@@ -694,6 +767,9 @@ private class FakeContactsEnvironment : ContactsEnvironment {
         documents[uri] = text
         return true
     }
+
+    override fun loadAvatarJpeg(uri: String): ByteArray =
+        avatarImages[uri] ?: throw java.io.IOException("无法读取所选图片")
 }
 
 private class FakeContactsRepository : ContactsRepository {
@@ -753,6 +829,20 @@ private class FakeContactsRepository : ContactsRepository {
         val current = contacts[id] ?: throw ContactWriteException("联系人不存在或已被删除")
         contacts[id] = current.copy(starred = starred)
         starredCalls += id to starred
+    }
+
+    var failPhoto = false
+
+    override fun setPhoto(id: Long, jpeg: ByteArray) {
+        if (failPhoto) throw ContactWriteException("保存头像失败")
+        val current = contacts[id] ?: throw ContactWriteException("联系人不存在或已被删除")
+        contacts[id] = current.copy(photoUri = "content://avatar/$id?t=${jpeg.size}")
+    }
+
+    override fun clearPhoto(id: Long) {
+        if (failPhoto) throw ContactWriteException("移除头像失败")
+        val current = contacts[id] ?: throw ContactWriteException("联系人不存在或已被删除")
+        contacts[id] = current.copy(photoUri = null)
     }
 }
 

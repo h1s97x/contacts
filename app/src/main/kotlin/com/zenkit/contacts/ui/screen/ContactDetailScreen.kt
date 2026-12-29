@@ -1,5 +1,7 @@
 package com.zenkit.contacts.ui.screen
 
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.spring
@@ -32,6 +34,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -70,7 +73,12 @@ import com.zenkit.contacts.ui.theme.LocalContactsPalette
 import java.time.LocalDate
 
 @Composable
-fun ContactDetailScreen(detail: DetailUiState, viewModel: ContactsViewModel) {
+fun ContactDetailScreen(
+    detail: DetailUiState,
+    viewModel: ContactsViewModel,
+    photoVersion: Long = 0L,
+    photoBusy: Boolean = false,
+) {
     val palette = LocalContactsPalette.current
     val context = LocalContext.current
     val contact = detail.contact
@@ -122,7 +130,14 @@ fun ContactDetailScreen(detail: DetailUiState, viewModel: ContactsViewModel) {
                 label = "detailContent",
             ) { key ->
                 when (key) {
-                    "content" -> contact?.let { ContactDetailContent(contact = it, viewModel = viewModel) }
+                    "content" -> contact?.let {
+                        ContactDetailContent(
+                            contact = it,
+                            viewModel = viewModel,
+                            photoVersion = photoVersion,
+                            photoBusy = photoBusy,
+                        )
+                    }
                     "loading" -> Reveal(shown = true) {
                         CenteredBox {
                             CircularProgressIndicator(color = palette.accent, strokeWidth = 3.dp)
@@ -154,14 +169,31 @@ fun ContactDetailScreen(detail: DetailUiState, viewModel: ContactsViewModel) {
 }
 
 @Composable
-private fun ContactDetailContent(contact: Contact, viewModel: ContactsViewModel) {
+private fun ContactDetailContent(
+    contact: Contact,
+    viewModel: ContactsViewModel,
+    photoVersion: Long,
+    photoBusy: Boolean,
+) {
     val palette = LocalContactsPalette.current
     val context = LocalContext.current
     val haptics = rememberContactsHaptics()
     val today = remember { LocalDate.now() }
     val primaryPhone = contact.primaryPhone
     var shown by remember { mutableStateOf(false) }
+    var avatarMenu by remember { mutableStateOf(false) }
     LaunchedEffect(Unit) { shown = true }
+
+    val pickImageLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.GetContent(),
+    ) { uri ->
+        if (uri != null) viewModel.updatePhoto(uri.toString())
+    }
+    val launchPicker: () -> Unit = {
+        runCatching { pickImageLauncher.launch("image/*") }.onFailure {
+            viewModel.notify("未找到可用的图片选择器")
+        }
+    }
 
     val onDial: (String) -> Unit = { number ->
         if (!ContactIntents.dial(context, number)) viewModel.notify("未找到可用的电话应用")
@@ -190,19 +222,39 @@ private fun ContactDetailContent(contact: Contact, viewModel: ContactsViewModel)
             ) {
                 Spacer(Modifier.height(6.dp))
                 val avatarTint = AvatarColors.forName(contact.displayName)
-                ContactAvatar(
-                    name = contact.displayName,
-                    photoUri = contact.photoUri,
-                    size = 104.dp,
-                    modifier = Modifier.shadow(
-                        elevation = 14.dp,
-                        shape = CircleShape,
-                        clip = false,
-                        ambientColor = avatarTint.copy(alpha = 0.35f),
-                        spotColor = avatarTint.copy(alpha = 0.45f),
-                    ),
+                // 点头像：无头像直接选图；已有头像先询问更换或移除
+                Box(
+                    modifier = Modifier
+                        .clip(CircleShape)
+                        .clickable(
+                            enabled = !photoBusy,
+                            onClick = {
+                                haptics.tick()
+                                if (contact.photoUri != null) avatarMenu = true else launchPicker()
+                            },
+                        ),
+                ) {
+                    ContactAvatar(
+                        name = contact.displayName,
+                        photoUri = contact.photoUri,
+                        size = 104.dp,
+                        version = photoVersion,
+                        modifier = Modifier.shadow(
+                            elevation = 14.dp,
+                            shape = CircleShape,
+                            clip = false,
+                            ambientColor = avatarTint.copy(alpha = 0.35f),
+                            spotColor = avatarTint.copy(alpha = 0.45f),
+                        ),
+                    )
+                }
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    text = if (photoBusy) "正在处理头像…" else "点击头像可更换或移除",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = palette.muted,
                 )
-                Spacer(Modifier.height(14.dp))
+                Spacer(Modifier.height(8.dp))
                 Text(
                     text = contact.displayName,
                     style = MaterialTheme.typography.headlineMedium,
@@ -408,6 +460,90 @@ private fun ContactDetailContent(contact: Contact, viewModel: ContactsViewModel)
                 }
             }
         }
+    }
+
+    if (avatarMenu) {
+        AlertDialog(
+            onDismissRequest = { avatarMenu = false },
+            shape = RoundedCornerShape(28.dp),
+            containerColor = palette.surface,
+            titleContentColor = palette.text,
+            title = {
+                Text("联系人头像", style = MaterialTheme.typography.titleMedium)
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    AvatarMenuAction(
+                        icon = AppIconKind.Edit,
+                        label = "更换头像",
+                        tint = palette.onAccentSoft,
+                        soft = palette.accentSoft,
+                        onClick = {
+                            avatarMenu = false
+                            launchPicker()
+                        },
+                    )
+                    AvatarMenuAction(
+                        icon = AppIconKind.Delete,
+                        label = "移除头像",
+                        tint = palette.danger,
+                        soft = palette.dangerSoft,
+                        onClick = {
+                            avatarMenu = false
+                            viewModel.removePhoto()
+                        },
+                    )
+                }
+            },
+            confirmButton = {},
+        )
+    }
+}
+
+@Composable
+private fun AvatarMenuAction(
+    icon: AppIconKind,
+    label: String,
+    tint: Color,
+    soft: Color,
+    onClick: () -> Unit,
+) {
+    val palette = LocalContactsPalette.current
+    val haptics = rememberContactsHaptics()
+    val interaction = remember { MutableInteractionSource() }
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .pressScale(interaction, pressedScale = 0.97f)
+            .clip(RoundedCornerShape(16.dp))
+            .background(palette.surfaceAlt)
+            .clickable(
+                interactionSource = interaction,
+                indication = LocalIndication.current,
+            ) {
+                haptics.tick()
+                onClick()
+            }
+            .padding(horizontal = 12.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(
+            modifier = Modifier
+                .size(34.dp)
+                .clip(CircleShape)
+                .background(soft),
+            contentAlignment = Alignment.Center,
+        ) {
+            AppIcon(
+                kind = icon,
+                contentDescription = null,
+                modifier = Modifier.size(17.dp),
+                tint = tint,
+                strokeWidth = 1.9.dp,
+            )
+        }
+        Spacer(Modifier.width(10.dp))
+        Text(text = label, style = MaterialTheme.typography.bodyLarge, color = palette.text)
     }
 }
 

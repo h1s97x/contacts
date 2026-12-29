@@ -180,7 +180,14 @@ fun ContactsApp(viewModel: ContactsViewModel) {
                 ) { target ->
                     when (target) {
                         AppRoute.LIST -> ContactListScreen(state = state, viewModel = viewModel)
-                        AppRoute.DETAIL -> detailForDisplay?.let { ContactDetailScreen(detail = it, viewModel = viewModel) }
+                        AppRoute.DETAIL -> detailForDisplay?.let {
+                            ContactDetailScreen(
+                                detail = it,
+                                viewModel = viewModel,
+                                photoVersion = state.photoVersions[it.contactId] ?: 0L,
+                                photoBusy = state.photoBusy,
+                            )
+                        }
                         AppRoute.EDITOR -> editorForDisplay?.let { ContactEditorScreen(editor = it, viewModel = viewModel) }
                     }
                 }

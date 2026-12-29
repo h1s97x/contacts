@@ -41,7 +41,10 @@ data class ContactsUiState(
     val selection: Set<Long> = emptySet(),
     val batchBusy: Boolean = false,
     val vcardBusy: Boolean = false,
+    val photoBusy: Boolean = false,
     val renderLimit: Int = PAGE_SIZE,
+    /** 各联系人头像的本地版本号：头像写入 / 移除后递增，用于绕过图片缓存重新解码。 */
+    val photoVersions: Map<Long, Long> = emptyMap(),
 ) {
     val totalCount: Int get() = allContacts.size
     val starredCount: Int get() = allContacts.count { it.starred }

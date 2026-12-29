@@ -23,4 +23,10 @@ interface ContactsRepository {
     fun deleteContact(id: Long)
 
     fun setStarred(id: Long, starred: Boolean)
+
+    /** 设置联系人头像（JPEG 字节），替换已有头像。 */
+    fun setPhoto(id: Long, jpeg: ByteArray)
+
+    /** 移除联系人头像。 */
+    fun clearPhoto(id: Long)
 }
