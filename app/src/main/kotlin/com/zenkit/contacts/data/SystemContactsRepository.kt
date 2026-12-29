@@ -4,7 +4,9 @@ import android.content.ContentProviderOperation
 import android.content.ContentResolver
 import android.content.ContentValues
 import android.content.Context
+import android.net.Uri
 import android.provider.ContactsContract
+import android.provider.ContactsContract.AggregationExceptions
 import android.provider.ContactsContract.CommonDataKinds.Email
 import android.provider.ContactsContract.CommonDataKinds.Event
 import android.provider.ContactsContract.CommonDataKinds.Note
@@ -18,11 +20,13 @@ import android.provider.ContactsContract.Data
 import android.provider.ContactsContract.RawContacts
 import com.zenkit.contacts.domain.date.ContactDates
 import com.zenkit.contacts.domain.format.ContactDisplay
+import com.zenkit.contacts.domain.format.PhoneFormatter
 import com.zenkit.contacts.domain.model.Contact
 import com.zenkit.contacts.domain.model.ContactDraft
 import com.zenkit.contacts.domain.model.ContactEmail
 import com.zenkit.contacts.domain.model.ContactPhone
 import com.zenkit.contacts.domain.model.ContactSummary
+import com.zenkit.contacts.domain.model.MyCard
 import com.zenkit.contacts.domain.validation.ContactValidator
 
 /**
@@ -67,6 +71,64 @@ class SystemContactsRepository(context: Context) : ContactsRepository {
             }
         }
 
+        // 公司 / 职位：用于「我的群组」的公司分组与名片夹。
+        val companyByContact = HashMap<Long, String>()
+        val jobTitleByContact = HashMap<Long, String>()
+        runCatching {
+            resolver.query(
+                Data.CONTENT_URI,
+                arrayOf(Data.CONTACT_ID, Organization.COMPANY, Organization.TITLE),
+                "${Data.MIMETYPE}=?",
+                arrayOf(Organization.CONTENT_ITEM_TYPE),
+                "${Data.CONTACT_ID} ASC, ${Data._ID} ASC",
+            )?.use { c ->
+                while (c.moveToNext()) {
+                    val id = c.getLong(0)
+                    val company = c.getString(1)?.trim().orEmpty()
+                    val title = c.getString(2)?.trim().orEmpty()
+                    if (company.isNotEmpty() && !companyByContact.containsKey(id)) companyByContact[id] = company
+                    if (title.isNotEmpty() && !jobTitleByContact.containsKey(id)) jobTitleByContact[id] = title
+                }
+            }
+        }
+
+        // 城市：读取结构化地址的 CITY 列（读不到时保持 null，页面显示「未填写城市」）。
+        val cityByContact = HashMap<Long, String>()
+        runCatching {
+            resolver.query(
+                Data.CONTENT_URI,
+                arrayOf(Data.CONTACT_ID, StructuredPostal.CITY),
+                "${Data.MIMETYPE}=?",
+                arrayOf(StructuredPostal.CONTENT_ITEM_TYPE),
+                "${Data.CONTACT_ID} ASC, ${Data._ID} ASC",
+            )?.use { c ->
+                while (c.moveToNext()) {
+                    val id = c.getLong(0)
+                    val city = c.getString(1)?.trim().orEmpty()
+                    if (city.isNotEmpty() && !cityByContact.containsKey(id)) cityByContact[id] = city
+                }
+            }
+        }
+
+        // 账号 / 本机 / SIM 标签：用于「我的群组」的账号分组。
+        val accountByContact = HashMap<Long, String>()
+        runCatching {
+            resolver.query(
+                RawContacts.CONTENT_URI,
+                arrayOf(RawContacts.CONTACT_ID, RawContacts.ACCOUNT_TYPE, RawContacts.ACCOUNT_NAME),
+                null,
+                null,
+                "${RawContacts.CONTACT_ID} ASC, ${RawContacts._ID} ASC",
+            )?.use { c ->
+                while (c.moveToNext()) {
+                    val id = c.getLong(0)
+                    if (!accountByContact.containsKey(id)) {
+                        accountByContact[id] = accountLabelOf(c.getString(1), c.getString(2))
+                    }
+                }
+            }
+        }
+
         val result = ArrayList<ContactSummary>()
         resolver.query(
             Contacts.CONTENT_URI,
@@ -105,6 +167,10 @@ class SystemContactsRepository(context: Context) : ContactsRepository {
                     emails = emails,
                     photoUri = c.getString(photoIdx)?.takeIf { it.isNotEmpty() },
                     starred = c.getInt(starredIdx) != 0,
+                    company = companyByContact[id],
+                    city = cityByContact[id],
+                    jobTitle = jobTitleByContact[id],
+                    accountLabel = accountByContact[id],
                 )
             }
         }
@@ -289,6 +355,163 @@ class SystemContactsRepository(context: Context) : ContactsRepository {
         }
     }
 
+    override fun loadOwnerCard(): MyCard? = try {
+        var profileId: Long? = null
+        var name = ""
+        var photo: String? = null
+        resolver.query(
+            ContactsContract.Profile.CONTENT_URI,
+            arrayOf(
+                ContactsContract.Profile._ID,
+                ContactsContract.Profile.DISPLAY_NAME,
+                ContactsContract.Profile.PHOTO_URI,
+            ),
+            null,
+            null,
+            null,
+        )?.use { c ->
+            if (c.moveToFirst()) {
+                profileId = if (c.isNull(0)) null else c.getLong(0)
+                name = c.getString(1)?.trim().orEmpty()
+                photo = if (c.isNull(2)) null else c.getString(2)?.takeIf { it.isNotEmpty() }
+            }
+        }
+        val id = profileId
+        if (id == null && name.isEmpty()) {
+            null
+        } else {
+            var phone = ""
+            var email = ""
+            var company = ""
+            if (id != null) {
+                runCatching {
+                    resolver.query(
+                        Phone.CONTENT_URI,
+                        arrayOf(Phone.NUMBER),
+                        "${Phone.CONTACT_ID}=?",
+                        arrayOf(id.toString()),
+                        "${Phone.IS_SUPER_PRIMARY} DESC, ${Phone._ID} ASC",
+                    )?.use { c -> if (c.moveToFirst()) phone = c.getString(0)?.trim().orEmpty() }
+                }
+                runCatching {
+                    resolver.query(
+                        Email.CONTENT_URI,
+                        arrayOf(Email.ADDRESS),
+                        "${Email.CONTACT_ID}=?",
+                        arrayOf(id.toString()),
+                        "${Email._ID} ASC",
+                    )?.use { c -> if (c.moveToFirst()) email = c.getString(0)?.trim().orEmpty() }
+                }
+                runCatching {
+                    resolver.query(
+                        Data.CONTENT_URI,
+                        arrayOf(Organization.COMPANY),
+                        "${Data.CONTACT_ID}=? AND ${Data.MIMETYPE}=?",
+                        arrayOf(id.toString(), Organization.CONTENT_ITEM_TYPE),
+                        "${Data._ID} ASC",
+                    )?.use { c -> if (c.moveToFirst()) company = c.getString(0)?.trim().orEmpty() }
+                }
+            }
+            MyCard(name = name, phone = phone, company = company, email = email, photoUri = photo)
+        }
+    } catch (_: Exception) {
+        null
+    }
+
+    override fun loadSimContacts(): List<ContactSummary> {
+        val result = ArrayList<ContactSummary>()
+        try {
+            val uri = Uri.parse("content://icc/adn")
+            resolver.query(uri, arrayOf("_id", "name", "number"), null, null, null)?.use { c ->
+                val idIdx = c.getColumnIndex("_id")
+                val nameIdx = c.getColumnIndex("name")
+                val numberIdx = c.getColumnIndex("number")
+                var row = 0L
+                while (c.moveToNext() && result.size < MAX_SIM_CONTACTS) {
+                    row++
+                    val number = if (numberIdx >= 0) c.getString(numberIdx)?.trim().orEmpty() else ""
+                    val simName = if (nameIdx >= 0) c.getString(nameIdx)?.trim().orEmpty() else ""
+                    if (number.isEmpty() && simName.isEmpty()) continue
+                    val simId = if (idIdx >= 0 && !c.isNull(idIdx)) c.getLong(idIdx) else row
+                    // SIM 联系人用负数 id，与系统通讯录 id 区分，列表里只读展示。
+                    val stableId = if (simId >= 0) -(simId + 1) else simId
+                    result += ContactSummary(
+                        id = stableId,
+                        displayName = simName.ifEmpty { PhoneFormatter.format(number) },
+                        phones = if (number.isNotEmpty()) listOf(number) else emptyList(),
+                        accountLabel = "SIM 卡",
+                    )
+                }
+            }
+        } catch (_: Exception) {
+            return emptyList()
+        }
+        return result
+    }
+
+    override fun mergeContacts(groups: List<List<Long>>): Int {
+        var mergedGroups = 0
+        groups.forEach { contactIds ->
+            val rawIds = contactIds.flatMap { rawContactIdsOf(it) }.distinct()
+            if (rawIds.size < 2) return@forEach
+            runCatchingWrite("合并联系人失败") {
+                val anchor = rawIds.first()
+                val ops = ArrayList<ContentProviderOperation>()
+                rawIds.drop(1).forEach { other ->
+                    ops += ContentProviderOperation.newUpdate(AggregationExceptions.CONTENT_URI)
+                        .withValue(AggregationExceptions.TYPE, AggregationExceptions.TYPE_KEEP_TOGETHER)
+                        .withValue(AggregationExceptions.RAW_CONTACT_ID1, anchor)
+                        .withValue(AggregationExceptions.RAW_CONTACT_ID2, other)
+                        .build()
+                }
+                if (ops.isNotEmpty()) resolver.applyBatch(ContactsContract.AUTHORITY, ops)
+            }
+            mergedGroups++
+        }
+        return mergedGroups
+    }
+
+    override fun findContactIdByLookup(lookupKey: String): Long? {
+        val key = lookupKey.trim().trim('/')
+        if (key.isEmpty()) return null
+        return try {
+            resolver.query(
+                Contacts.CONTENT_URI,
+                arrayOf(Contacts._ID),
+                "${Contacts.LOOKUP_KEY}=?",
+                arrayOf(key),
+                null,
+            )?.use { c -> if (c.moveToFirst()) c.getLong(0) else null }
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    private fun rawContactIdsOf(contactId: Long): List<Long> {
+        val ids = ArrayList<Long>()
+        runCatching {
+            resolver.query(
+                RawContacts.CONTENT_URI,
+                arrayOf(RawContacts._ID),
+                "${RawContacts.CONTACT_ID}=?",
+                arrayOf(contactId.toString()),
+                "${RawContacts._ID} ASC",
+            )?.use { c -> while (c.moveToNext()) ids += c.getLong(0) }
+        }
+        return ids
+    }
+
+    private fun accountLabelOf(accountType: String?, accountName: String?): String {
+        val type = accountType?.trim().orEmpty()
+        val name = accountName?.trim().orEmpty()
+        return when {
+            type.isEmpty() && name.isEmpty() -> "本机"
+            type.contains("sim", ignoreCase = true) -> "SIM 卡"
+            name.isNotEmpty() -> name
+            else -> type
+        }
+    }
+
     /** 优先选本地 RawContact（账号为空），否则退回第一条。 */
     private fun findEditableRawContact(contactId: Long): Long? {
         var localId: Long? = null
@@ -409,5 +632,9 @@ class SystemContactsRepository(context: Context) : ContactsRepository {
         throw ContactWriteException("没有修改联系人的权限，请在系统设置中允许后重试", e)
     } catch (e: Exception) {
         throw ContactWriteException(fallbackMessage, e)
+    }
+
+    private companion object {
+        const val MAX_SIM_CONTACTS = 5000
     }
 }

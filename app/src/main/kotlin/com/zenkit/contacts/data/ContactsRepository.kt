@@ -3,6 +3,7 @@ package com.zenkit.contacts.data
 import com.zenkit.contacts.domain.model.Contact
 import com.zenkit.contacts.domain.model.ContactDraft
 import com.zenkit.contacts.domain.model.ContactSummary
+import com.zenkit.contacts.domain.model.MyCard
 
 /** 写操作失败（无权限、联系人不存在、系统 Provider 异常），[message] 为可直接展示的中文提示。 */
 class ContactWriteException(message: String, cause: Throwable? = null) : Exception(message, cause)
@@ -29,4 +30,16 @@ interface ContactsRepository {
 
     /** 移除联系人头像。 */
     fun clearPhoto(id: Long)
+
+    /** 读取系统机主资料（`ContactsContract.Profile`）；没有资料或不可读返回 null。 */
+    fun loadOwnerCard(): MyCard? = null
+
+    /** 读取 SIM 卡联系人（`content://icc/adn`），尽力而为；不支持或失败返回空列表。 */
+    fun loadSimContacts(): List<ContactSummary> = emptyList()
+
+    /** 用 `AggregationExceptions` 把每个分组内的 RawContact 聚合到一起，返回处理的分组数。 */
+    fun mergeContacts(groups: List<List<Long>>): Int = 0
+
+    /** 通过 lookup key 查联系人 id；找不到返回 null。 */
+    fun findContactIdByLookup(lookupKey: String): Long? = null
 }

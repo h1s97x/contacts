@@ -26,6 +26,16 @@ interface ContactsEnvironment {
 
     /** 读取用户选择的图片并缩放压缩为头像用 JPEG 字节。 */
     fun loadAvatarJpeg(uri: String): ByteArray
+
+    /** 本机私有偏好：布尔设置（显示头像、仅显示有号码等）。 */
+    fun getBooleanPref(key: String, defaultValue: Boolean): Boolean = defaultValue
+
+    fun putBooleanPref(key: String, value: Boolean) = Unit
+
+    /** 本机私有偏好的字符串值（我的名片、收藏分组、紧急联系人、医疗信息等 JSON / 文本）。 */
+    fun getStringPref(key: String, defaultValue: String = ""): String = defaultValue
+
+    fun putStringPref(key: String, value: String) = Unit
 }
 
 class AndroidContactsEnvironment(context: Context) : ContactsEnvironment {
@@ -39,6 +49,20 @@ class AndroidContactsEnvironment(context: Context) : ContactsEnvironment {
 
     override fun markPermissionRequested() {
         prefs.edit().putBoolean(KEY_PERMISSION_REQUESTED, true).apply()
+    }
+
+    override fun getBooleanPref(key: String, defaultValue: Boolean): Boolean =
+        prefs.getBoolean(key, defaultValue)
+
+    override fun putBooleanPref(key: String, value: Boolean) {
+        prefs.edit().putBoolean(key, value).apply()
+    }
+
+    override fun getStringPref(key: String, defaultValue: String): String =
+        prefs.getString(key, defaultValue) ?: defaultValue
+
+    override fun putStringPref(key: String, value: String) {
+        prefs.edit().putString(key, value).apply()
     }
 
     override fun readText(uri: String): String {
