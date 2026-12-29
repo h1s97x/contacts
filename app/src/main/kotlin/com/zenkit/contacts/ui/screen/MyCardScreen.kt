@@ -16,8 +16,10 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -42,6 +44,17 @@ fun MyCardScreen(state: ContactsUiState, viewModel: ContactsViewModel) {
     var phone by rememberSaveable { mutableStateOf(state.myCard.phone) }
     var company by rememberSaveable { mutableStateOf(state.myCard.company) }
     var email by rememberSaveable { mutableStateOf(state.myCard.email) }
+    // 机主资料异步加载或保存后回写时，仅同步用户尚未改动的字段，避免覆盖正在输入的内容。
+    var syncedCard by remember { mutableStateOf(state.myCard) }
+    LaunchedEffect(state.myCard) {
+        val incoming = state.myCard
+        if (incoming == syncedCard) return@LaunchedEffect
+        if (name == syncedCard.name) name = incoming.name
+        if (phone == syncedCard.phone) phone = incoming.phone
+        if (company == syncedCard.company) company = incoming.company
+        if (email == syncedCard.email) email = incoming.email
+        syncedCard = incoming
+    }
 
     Column(
         modifier = Modifier
