@@ -43,6 +43,8 @@ Android 通讯录应用，简体中文界面，ColorOS 17 风格固定深色界�
 
 调试包输出在 `app/build/outputs/apk/debug/app-debug.apk`，版本号由 `gradle.properties` 的 `VERSION_NAME` / `VERSION_CODE` 管理。
 
+真机 / 模拟器逐项验收步骤见 [docs/ACCEPTANCE.md](docs/ACCEPTANCE.md)。
+
 ## 权限与隐私
 
 - `READ_CONTACTS`：读取系统通讯录，用于展示联系人列表与详情。
