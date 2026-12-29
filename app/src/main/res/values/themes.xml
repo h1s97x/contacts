@@ -1,6 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <style name="Theme.ZenKitContacts" parent="android:Theme.Material.Light.NoActionBar">
+    <!-- 固定深色窗口主题，避免 Android 12+ 闪屏与首帧前窗口白闪 -->
+    <style name="Theme.ZenKitContacts" parent="android:Theme.Material.NoActionBar">
         <item name="android:windowBackground">@color/window_background</item>
     </style>
 </resources>

@@ -44,6 +44,19 @@ enum class AppIconKind {
     More,
     Import,
     Export,
+    DialPad,
+    CallIncoming,
+    CallOutgoing,
+    CallMissed,
+    QrCode,
+    Emergency,
+    Medical,
+    SimCard,
+    Merge,
+    Privacy,
+    Info,
+    Backspace,
+    Group,
 }
 
 @Composable
@@ -317,6 +330,177 @@ fun AppIcon(
                 }
                 drawPath(arrow, color = tint, style = lineStyle)
                 drawPath(trayPath(scale), color = tint, style = lineStyle)
+            }
+
+            AppIconKind.DialPad -> {
+                val xs = floatArrayOf(6.5f, 12f, 17.5f)
+                val ys = floatArrayOf(6f, 12f, 18f)
+                ys.forEach { y ->
+                    xs.forEach { x -> drawCircle(tint, radius = 1.5f * scale, center = pt(x, y)) }
+                }
+            }
+
+            AppIconKind.CallIncoming, AppIconKind.CallOutgoing, AppIconKind.CallMissed -> {
+                val receiver = Path().apply {
+                    moveTo(5.4f * scale, 4.4f * scale)
+                    lineTo(3.8f * scale, 6f * scale)
+                    cubicTo(3.8f * scale, 12.6f * scale, 9f * scale, 17.8f * scale, 15.6f * scale, 17.8f * scale)
+                    lineTo(17.2f * scale, 16.2f * scale)
+                    lineTo(17.2f * scale, 13.4f * scale)
+                    lineTo(13.6f * scale, 12.4f * scale)
+                    lineTo(12f * scale, 14f * scale)
+                    cubicTo(10.3f * scale, 13.2f * scale, 9f * scale, 11.9f * scale, 8.2f * scale, 10.2f * scale)
+                    lineTo(9.8f * scale, 8.6f * scale)
+                    lineTo(8.8f * scale, 5f * scale)
+                    close()
+                }
+                drawPath(receiver, color = tint)
+                if (kind == AppIconKind.CallIncoming) {
+                    drawLine(tint, pt(15f, 9f), pt(20f, 14f), stroke, StrokeCap.Round)
+                    val head = Path().apply {
+                        moveTo(20f * scale, 9.6f * scale)
+                        lineTo(20f * scale, 14f * scale)
+                        lineTo(15.6f * scale, 14f * scale)
+                    }
+                    drawPath(head, color = tint, style = lineStyle)
+                } else if (kind == AppIconKind.CallOutgoing) {
+                    drawLine(tint, pt(15f, 14f), pt(20f, 9f), stroke, StrokeCap.Round)
+                    val head = Path().apply {
+                        moveTo(15.4f * scale, 9f * scale)
+                        lineTo(20f * scale, 9f * scale)
+                        lineTo(20f * scale, 13.6f * scale)
+                    }
+                    drawPath(head, color = tint, style = lineStyle)
+                } else {
+                    drawLine(tint, pt(15f, 9f), pt(20f, 14f), stroke, StrokeCap.Round)
+                    drawLine(tint, pt(20f, 9f), pt(15f, 14f), stroke, StrokeCap.Round)
+                }
+            }
+
+            AppIconKind.QrCode -> {
+                fun corner(x: Float, y: Float) {
+                    drawRect(tint, topLeft = pt(x, y), size = Size(6.4f * scale, 6.4f * scale), style = lineStyle)
+                    drawRect(tint, topLeft = pt(x + 2f, y + 2f), size = Size(2.4f * scale, 2.4f * scale))
+                }
+                corner(4f, 4f)
+                corner(13.6f, 4f)
+                corner(4f, 13.6f)
+                drawRect(tint, topLeft = pt(14f, 14f), size = Size(2.4f * scale, 2.4f * scale))
+                drawRect(tint, topLeft = pt(17.6f, 14f), size = Size(2.4f * scale, 2.4f * scale))
+                drawRect(tint, topLeft = pt(14f, 17.6f), size = Size(2.4f * scale, 2.4f * scale))
+                drawRect(tint, topLeft = pt(18f, 18f), size = Size(2f * scale, 2f * scale))
+            }
+
+            AppIconKind.Emergency -> {
+                drawCircle(tint, radius = 8.2f * scale, center = pt(12f, 12f), style = lineStyle)
+                drawLine(tint, pt(12f, 7.4f), pt(12f, 16.6f), stroke, StrokeCap.Round)
+                drawLine(tint, pt(7.4f, 12f), pt(16.6f, 12f), stroke, StrokeCap.Round)
+            }
+
+            AppIconKind.Medical -> {
+                drawRoundRect(
+                    color = tint,
+                    topLeft = pt(4f, 6f),
+                    size = Size(16f * scale, 13.2f * scale),
+                    cornerRadius = CornerRadius(2.6f * scale, 2.6f * scale),
+                    style = lineStyle,
+                )
+                drawLine(tint, pt(9.2f, 6f), pt(9.2f, 4.2f), stroke, StrokeCap.Round)
+                drawLine(tint, pt(14.8f, 6f), pt(14.8f, 4.2f), stroke, StrokeCap.Round)
+                drawLine(tint, pt(12f, 9.4f), pt(12f, 15.8f), stroke, StrokeCap.Round)
+                drawLine(tint, pt(8.8f, 12.6f), pt(15.2f, 12.6f), stroke, StrokeCap.Round)
+            }
+
+            AppIconKind.SimCard -> {
+                val outline = Path().apply {
+                    moveTo(6.4f * scale, 3.8f * scale)
+                    lineTo(14.2f * scale, 3.8f * scale)
+                    lineTo(19f * scale, 8.6f * scale)
+                    lineTo(19f * scale, 20.2f * scale)
+                    lineTo(6.4f * scale, 20.2f * scale)
+                    close()
+                }
+                drawPath(outline, color = tint, style = lineStyle)
+                drawRoundRect(
+                    color = tint,
+                    topLeft = pt(9f, 11.6f),
+                    size = Size(7.4f * scale, 5.4f * scale),
+                    cornerRadius = CornerRadius(1.2f * scale, 1.2f * scale),
+                    style = lineStyle,
+                )
+            }
+
+            AppIconKind.Merge -> {
+                val left = Path().apply {
+                    moveTo(5f * scale, 5f * scale)
+                    lineTo(12f * scale, 12f * scale)
+                    lineTo(5f * scale, 19f * scale)
+                }
+                val right = Path().apply {
+                    moveTo(19f * scale, 5f * scale)
+                    lineTo(12f * scale, 12f * scale)
+                    lineTo(19f * scale, 19f * scale)
+                }
+                drawPath(left, color = tint, style = lineStyle)
+                drawPath(right, color = tint, style = lineStyle)
+            }
+
+            AppIconKind.Privacy -> {
+                val shield = Path().apply {
+                    moveTo(12f * scale, 3.6f * scale)
+                    lineTo(19f * scale, 6.2f * scale)
+                    lineTo(19f * scale, 11.6f * scale)
+                    cubicTo(19f * scale, 16f * scale, 16f * scale, 19f * scale, 12f * scale, 20.6f * scale)
+                    cubicTo(8f * scale, 19f * scale, 5f * scale, 16f * scale, 5f * scale, 11.6f * scale)
+                    lineTo(5f * scale, 6.2f * scale)
+                    close()
+                }
+                drawPath(shield, color = tint, style = lineStyle)
+                val check = Path().apply {
+                    moveTo(8.8f * scale, 12f * scale)
+                    lineTo(11.2f * scale, 14.4f * scale)
+                    lineTo(15.4f * scale, 9.8f * scale)
+                }
+                drawPath(check, color = tint, style = lineStyle)
+            }
+
+            AppIconKind.Info -> {
+                drawCircle(tint, radius = 8.4f * scale, center = pt(12f, 12f), style = lineStyle)
+                drawCircle(tint, radius = 1f * scale, center = pt(12f, 8f))
+                drawLine(tint, pt(12f, 11f), pt(12f, 16.4f), stroke, StrokeCap.Round)
+            }
+
+            AppIconKind.Backspace -> {
+                val body = Path().apply {
+                    moveTo(8.4f * scale, 5.4f * scale)
+                    lineTo(19.6f * scale, 5.4f * scale)
+                    lineTo(19.6f * scale, 18.6f * scale)
+                    lineTo(8.4f * scale, 18.6f * scale)
+                    lineTo(3.4f * scale, 12f * scale)
+                    close()
+                }
+                drawPath(body, color = tint, style = lineStyle)
+                drawLine(tint, pt(10.4f, 9.2f), pt(15.4f, 14.8f), stroke, StrokeCap.Round)
+                drawLine(tint, pt(15.4f, 9.2f), pt(10.4f, 14.8f), stroke, StrokeCap.Round)
+            }
+
+            AppIconKind.Group -> {
+                drawCircle(tint, radius = 3f * scale, center = pt(9f, 8.2f), style = lineStyle)
+                drawArc(
+                    color = tint,
+                    startAngle = 180f,
+                    sweepAngle = 180f,
+                    useCenter = false,
+                    topLeft = pt(2.4f, 12.8f),
+                    size = Size(13.2f * scale, 13.2f * scale),
+                    style = lineStyle,
+                )
+                drawCircle(tint, radius = 2.6f * scale, center = pt(16.4f, 9.4f), style = lineStyle)
+                val tail = Path().apply {
+                    moveTo(16.4f * scale, 13.8f * scale)
+                    cubicTo(19.6f * scale, 13.8f * scale, 21.6f * scale, 16f * scale, 21.6f * scale, 19f * scale)
+                }
+                drawPath(tail, color = tint, style = lineStyle)
             }
         }
     }

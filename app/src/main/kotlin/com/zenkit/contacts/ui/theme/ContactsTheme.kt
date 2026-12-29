@@ -1,6 +1,5 @@
 package com.zenkit.contacts.ui.theme
 
-import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Typography
@@ -60,13 +59,13 @@ fun darkContactsPalette(): ContactsPalette = ContactsPalette(
     isDark = true,
     background = ZenKitColors.DarkBackground,
     surface = ZenKitColors.DarkSurface,
-    surfaceAlt = Color(0xFF343438),
+    surfaceAlt = Color(0xFF2C2C30),
     text = ZenKitColors.DarkText,
     muted = ZenKitColors.DarkMuted,
-    accent = ZenKitColors.DarkAccent,
-    onAccent = ZenKitColors.OnAccent,
-    accentSoft = Color(0xFF3D2A1B),
-    onAccentSoft = Color(0xFFFFB26B),
+    accent = Color(0xFF1FC862),
+    onAccent = Color.White,
+    accentSoft = Color(0xFF123021),
+    onAccentSoft = Color(0xFF5FE08F),
     danger = Color(0xFFFF6B61),
     onDanger = Color(0xFF1D1D1D),
     dangerSoft = Color(0xFF3D2321),
@@ -158,7 +157,7 @@ private val ContactsTypography = Typography(
 
 @Composable
 fun ContactsTheme(
-    darkTheme: Boolean = isSystemInDarkTheme(),
+    darkTheme: Boolean = true,
     content: @Composable () -> Unit,
 ) {
     ZenKitTheme(darkTheme = darkTheme) {
