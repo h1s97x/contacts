@@ -2,10 +2,15 @@ package com.zenkit.contacts.ui
 
 import com.zenkit.contacts.data.ContactWriteException
 import com.zenkit.contacts.data.ContactsRepository
+import com.zenkit.contacts.domain.model.CallDirection
+import com.zenkit.contacts.domain.model.CallLogEntry
 import com.zenkit.contacts.domain.model.Contact
 import com.zenkit.contacts.domain.model.ContactDraft
 import com.zenkit.contacts.domain.model.ContactPhone
 import com.zenkit.contacts.domain.model.ContactSummary
+import com.zenkit.contacts.domain.model.EmergencyInfo
+import com.zenkit.contacts.domain.model.MedicalInfo
+import com.zenkit.contacts.domain.model.MyCard
 import com.zenkit.contacts.domain.vcard.VCard
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -742,6 +747,428 @@ class ContactsViewModelTest {
         assertEquals("content://avatar/1", vm.state.value.detail?.contact?.photoUri)
         assertTrue(vm.state.value.photoVersions.isEmpty())
     }
+
+    // ---------- 通话记录与拨号盘 ----------
+
+    private fun callEntry(
+        id: Long,
+        number: String,
+        direction: CallDirection,
+        name: String? = null,
+        timestamp: Long = 1_000L,
+    ) = CallLogEntry(
+        id = id,
+        number = number,
+        cachedName = name,
+        direction = direction,
+        timestampMillis = timestamp,
+        durationSeconds = 12,
+    )
+
+    @Test
+    fun callLogPermissionFlowLoadsCallsWithOperatorAndFilters() {
+        val source = FakeCallLogSource().apply {
+            calls = listOf(
+                callEntry(1, "13800138000", CallDirection.INCOMING, name = "张三"),
+                callEntry(2, "10086", CallDirection.MISSED, timestamp = 2_000L),
+            )
+            operator = "中国移动"
+        }
+        vm = ContactsViewModel(repo, env, dispatcher, source)
+        runVm {
+            env.permission = true
+            vm.onResume()
+            advanceUntilIdle()
+            assertEquals(CallPermissionState.NEED_REQUEST, vm.state.value.callPermission)
+            assertTrue(vm.state.value.callLog.isEmpty())
+
+            vm.requestCallLogPermission()
+            assertEquals(ContactsEvent.RequestCallLogPermission, events.last())
+
+            // 拒绝授权：标记为已请求，转为 DENIED
+            vm.onCallPermissionResult()
+            advanceUntilIdle()
+            assertEquals(CallPermissionState.DENIED, vm.state.value.callPermission)
+            assertTrue(source.requested)
+            assertTrue(vm.state.value.callLog.isEmpty())
+
+            // 在系统设置授权后返回：GRANTED 并加载通话记录
+            source.permission = true
+            vm.onCallPermissionResult()
+            advanceUntilIdle()
+            val st = vm.state.value
+            assertEquals(CallPermissionState.GRANTED, st.callPermission)
+            assertTrue(st.callLogLoaded)
+            assertFalse(st.callLoading)
+            assertEquals(listOf(1L, 2L), st.callLog.map { it.id })
+            assertEquals("中国移动", st.operatorName)
+            assertEquals(2, st.callEntries.size)
+            assertEquals(1, st.missedCallCount)
+
+            vm.onCallFilterChange(CallFilter.MISSED)
+            assertEquals(listOf(2L), vm.state.value.callEntries.map { it.id })
+            vm.onCallFilterChange(CallFilter.ALL)
+            vm.onCallQueryChange("张")
+            assertEquals(listOf(1L), vm.state.value.callEntries.map { it.id })
+            vm.onCallQueryChange("10086")
+            assertEquals(listOf(2L), vm.state.value.callEntries.map { it.id })
+            vm.onCallQueryChange("")
+            assertEquals(2, vm.state.value.callEntries.size)
+        }
+    }
+
+    @Test
+    fun callLogLoadFailureShowsErrorAndRetryRecovers() {
+        val source = FakeCallLogSource().apply {
+            permission = true
+            error = IllegalStateException("boom")
+        }
+        vm = ContactsViewModel(repo, env, dispatcher, source)
+        runVm {
+            vm.onResume()
+            advanceUntilIdle()
+            assertEquals("读取通话记录失败，请稍后重试", vm.state.value.callError)
+            assertTrue(vm.state.value.callLogLoaded)
+            assertFalse(vm.state.value.callLoading)
+
+            source.error = null
+            source.calls = listOf(callEntry(5, "13900139000", CallDirection.OUTGOING, timestamp = 3_000L))
+            vm.retryCallLog()
+            advanceUntilIdle()
+            assertNull(vm.state.value.callError)
+            assertEquals(listOf(5L), vm.state.value.callLog.map { it.id })
+            assertFalse(vm.state.value.callLoading)
+        }
+    }
+
+    @Test
+    fun dialPadEditsInputAndFinishDialCloses() = runVm {
+        vm.openDialPad()
+        assertTrue(vm.state.value.dialPadOpen)
+        vm.dialPadAppend("138")
+        vm.dialPadAppend("00138000")
+        vm.dialPadBackspace()
+        assertEquals("1380013800", vm.state.value.dialPadInput)
+        repeat(20) { vm.dialPadAppend("9") }
+        assertEquals(24, vm.state.value.dialPadInput.length)
+
+        vm.finishDial()
+        assertFalse(vm.state.value.dialPadOpen)
+        assertEquals("", vm.state.value.dialPadInput)
+
+        vm.openDialPad()
+        vm.dialPadAppend("*21#")
+        vm.dialPadClear()
+        assertEquals("", vm.state.value.dialPadInput)
+        vm.closeDialPad()
+        assertFalse(vm.state.value.dialPadOpen)
+    }
+
+    @Test
+    fun switchTabClearsTransientState() = runVm {
+        loadWith(Contact(id = 1, name = "张三"), Contact(id = 2, name = "李四"))
+        vm.openGroups()
+        vm.openGroup("VIP 联系人", listOf(1L), isVip = true)
+        vm.openDialPad()
+        assertEquals(SubPage.GROUP_MEMBERS, vm.state.value.subPage)
+
+        vm.selectTab(MainTab.CALLS)
+        val st = vm.state.value
+        assertEquals(MainTab.CALLS, st.tab)
+        assertEquals(SubPage.NONE, st.subPage)
+        assertFalse(st.dialPadOpen)
+        assertNull(st.groupTitle)
+        assertTrue(st.selection.isEmpty())
+        assertFalse(st.selecting)
+    }
+
+    @Test
+    fun detailMarksRecentNumberFromCallLog() {
+        val source = FakeCallLogSource().apply {
+            permission = true
+            calls = listOf(callEntry(9, "139-0013-9000", CallDirection.INCOMING))
+        }
+        vm = ContactsViewModel(repo, env, dispatcher, source)
+        runVm {
+            loadWith(
+                Contact(
+                    id = 1,
+                    name = "张三",
+                    phones = listOf(ContactPhone("13800138000"), ContactPhone("13900139000")),
+                ),
+            )
+            vm.openContact(1)
+            advanceUntilIdle()
+            assertEquals("139-0013-9000", vm.state.value.detail?.recentNumber)
+        }
+    }
+
+    @Test
+    fun contactIdForNumberMatchesAfterCanonicalization() = runVm {
+        loadWith(
+            Contact(id = 1, name = "张三", phones = listOf(ContactPhone("+86 138-0013-8000"))),
+            Contact(id = 2, name = "李四", phones = listOf(ContactPhone("13900139000"))),
+        )
+        assertEquals(1L, vm.state.value.contactIdForNumber("13800138000"))
+        assertEquals(2L, vm.state.value.contactIdForNumber("139 0013 9000"))
+        assertNull(vm.state.value.contactIdForNumber("10086"))
+        assertNull(vm.state.value.contactIdForNumber(""))
+    }
+
+    // ---------- 我的名片 / 群组 / 设置 ----------
+
+    @Test
+    fun myCardLoadsOwnerProfileAndLocalEditsPersist() {
+        repo.ownerCard = MyCard(name = "机主", phone = "10086", company = "系统", email = "owner@example.com")
+        runVm {
+            loadWith(Contact(id = 1, name = "张三"))
+            assertEquals("机主", vm.state.value.myCard.name)
+            assertEquals("10086", vm.state.value.myCard.phone)
+
+            vm.saveMyCard(MyCard(name = " 小明 ", phone = " 13800138000 ", company = " 泽 ", email = " a@b.c ", photoUri = "content://p"))
+            assertEquals("小明", vm.state.value.myCard.name)
+            assertEquals("13800138000", vm.state.value.myCard.phone)
+            assertEquals("已保存我的名片", messages().last())
+
+            // 新实例从本机偏好恢复：已保存字段优先，未填写字段可由机主资料补全
+            val restored = ContactsViewModel(repo, env, dispatcher)
+            restored.onResume()
+            advanceUntilIdle()
+            val card = restored.state.value.myCard
+            assertEquals("小明", card.name)
+            assertEquals("13800138000", card.phone)
+            assertEquals("泽", card.company)
+            assertEquals("a@b.c", card.email)
+            assertNull(card.photoUri)
+        }
+
+        // 本地已有内容时不被机主资料覆盖
+        val freshRepo = FakeContactsRepository().apply {
+            ownerCard = MyCard(name = "机主", phone = "10086", company = "系统")
+        }
+        val another = ContactsViewModel(freshRepo, env, dispatcher)
+        val s = another.state.value
+        assertEquals("小明", s.myCard.name)
+        assertEquals("13800138000", s.myCard.phone)
+    }
+
+    @Test
+    fun groupsNavigationAndVipMembership() = runVm {
+        loadWith(Contact(id = 1, name = "张三"), Contact(id = 2, name = "李四"), Contact(id = 3, name = "王五"))
+        vm.openMyCard()
+        assertEquals(SubPage.MY_CARD, vm.state.value.subPage)
+        vm.closeSubPage()
+        assertEquals(SubPage.NONE, vm.state.value.subPage)
+
+        vm.openGroups()
+        assertEquals(SubPage.GROUPS, vm.state.value.subPage)
+        vm.addVip(1)
+        vm.openGroup("VIP 联系人", vm.state.value.vipContacts.map { it.id }, isVip = true)
+        assertEquals(SubPage.GROUP_MEMBERS, vm.state.value.subPage)
+        assertTrue(vm.state.value.groupIsVip)
+        assertEquals(listOf("张三"), vm.state.value.groupContacts.map { it.displayName })
+
+        vm.addVip(3)
+        vm.addVip(3)
+        assertEquals(setOf(1L, 3L), vm.state.value.vipIds)
+        assertEquals(listOf(1L, 3L), vm.state.value.groupMemberIds)
+        assertEquals(listOf("张三", "王五"), vm.state.value.vipContacts.map { it.displayName })
+
+        vm.removeVip(1)
+        assertEquals(setOf(3L), vm.state.value.vipIds)
+        assertEquals(listOf(3L), vm.state.value.groupMemberIds)
+
+        vm.closeSubPage()
+        assertEquals(SubPage.NONE, vm.state.value.subPage)
+        assertTrue(vm.state.value.groupContacts.isEmpty())
+        assertNull(vm.state.value.groupTitle)
+        assertEquals(setOf(3L), vm.state.value.vipIds)
+    }
+
+    @Test
+    fun displaySettingsFilterContactsAndPersist() = runVm {
+        repo.summaryOverrides[1L] = ContactSummary(id = 1, displayName = "张三", phones = listOf("13800138000"), accountLabel = "本机")
+        repo.summaryOverrides[2L] = ContactSummary(id = 2, displayName = "李四", phones = emptyList(), accountLabel = "company@example.com")
+        repo.summaryOverrides[3L] = ContactSummary(id = 3, displayName = "王五", phones = listOf("13700137000"), accountLabel = "company@example.com")
+        loadWith(Contact(id = 1, name = "张三"), Contact(id = 2, name = "李四"), Contact(id = 3, name = "王五"))
+        assertEquals(3, vm.state.value.visibleCount)
+        assertEquals(listOf("company@example.com", "本机"), vm.state.value.accountOptions)
+
+        vm.setShowAvatars(false)
+        assertFalse(vm.state.value.showAvatars)
+
+        vm.setOnlyWithPhone(true)
+        assertEquals(2, vm.state.value.visibleCount)
+
+        vm.setOnlyWithPhone(false)
+        vm.setAccountVisible("company@example.com", false)
+        assertEquals(setOf("company@example.com"), vm.state.value.hiddenAccounts)
+        assertEquals(1, vm.state.value.visibleCount)
+        assertEquals(listOf("张三"), vm.state.value.sections.flatMap { it.contacts }.map { it.displayName })
+
+        vm.setAccountVisible("company@example.com", true)
+        assertEquals(3, vm.state.value.visibleCount)
+
+        vm.setDefaultSaveLocation("SIM 卡")
+        assertEquals("SIM 卡", vm.state.value.defaultSaveLocation)
+
+        val restored = ContactsViewModel(repo, env, dispatcher).state.value
+        assertFalse(restored.showAvatars)
+        assertFalse(restored.onlyWithPhone)
+        assertEquals("SIM 卡", restored.defaultSaveLocation)
+        assertTrue(restored.hiddenAccounts.isEmpty())
+    }
+
+    // ---------- 合并重复 / SIM / 紧急与医疗 ----------
+
+    @Test
+    fun mergeDuplicatesRequestsConfirmAndMergesViaRepository() = runVm {
+        loadWith(
+            Contact(id = 1, name = "张三", phones = listOf(ContactPhone("13800138000"))),
+            Contact(id = 2, name = "张三", phones = listOf(ContactPhone("138-0013-8000"))),
+            Contact(id = 3, name = "李四", phones = listOf(ContactPhone("13900139000"))),
+        )
+        val groups = vm.state.value.duplicateGroups
+        assertEquals(1, groups.size)
+        assertEquals(listOf(1L, 2L), groups.single().contacts.map { it.id })
+
+        // 少于两位不弹确认
+        vm.requestMerge("张三", listOf(1L))
+        assertNull(vm.state.value.confirm)
+
+        vm.requestMerge(groups.single().displayName, groups.single().contacts.map { it.id })
+        val dialog = vm.state.value.confirm!!
+        assertEquals(ConfirmAction.MERGE_DUPLICATES, dialog.action)
+        assertTrue(dialog.message.contains("张三"))
+
+        vm.cancelDialog()
+        assertNull(vm.state.value.confirm)
+        assertTrue(repo.mergedGroups.isEmpty())
+
+        vm.requestMerge(groups.single().displayName, listOf(1L, 2L))
+        vm.confirmDialog()
+        advanceUntilIdle()
+        assertNull(vm.state.value.confirm)
+        assertFalse(vm.state.value.mergeBusy)
+        assertEquals(listOf(listOf(1L, 2L)), repo.mergedGroups)
+        assertEquals("已合并 2 位联系人", messages().last())
+    }
+
+    @Test
+    fun simSubPageLoadsSimContactsFromRepository() = runVm {
+        repo.simContacts = listOf(ContactSummary(id = 100, displayName = "SIM 联系人", phones = listOf("13600136000")))
+        loadWith(Contact(id = 1, name = "张三"))
+        vm.openSubPage(SubPage.MANAGE_SIM)
+        assertTrue(vm.state.value.simLoading)
+        advanceUntilIdle()
+        val st = vm.state.value
+        assertFalse(st.simLoading)
+        assertTrue(st.simLoaded)
+        assertEquals(listOf("SIM 联系人"), st.simContacts.map { it.displayName })
+        assertEquals(1, repo.simCalls)
+
+        vm.refreshSimContacts()
+        advanceUntilIdle()
+        assertEquals(2, repo.simCalls)
+        assertEquals(1, vm.state.value.simContacts.size)
+    }
+
+    @Test
+    fun emergencyAndMedicalInfoSavedPerContactAndReloaded() = runVm {
+        loadWith(Contact(id = 1, name = "张三"), Contact(id = 2, name = "李四"))
+        vm.openContact(1)
+        advanceUntilIdle()
+        assertTrue(vm.state.value.detail!!.emergency.isEmpty)
+        assertTrue(vm.state.value.detail!!.medical.isEmpty)
+
+        vm.saveEmergency(1, EmergencyInfo(" 王女士 ", " 母亲 ", " 13800000000 "))
+        vm.saveMedical(1, MedicalInfo(bloodType = "A 型", allergies = " 青霉素 ", conditions = "高血压", medications = "降压药", note = " 备注 "))
+        assertEquals("已保存紧急联系人", messages()[messages().size - 2])
+        assertEquals("已保存医疗信息", messages().last())
+        assertEquals("王女士", vm.state.value.detail!!.emergency.name)
+        assertEquals("母亲", vm.state.value.detail!!.emergency.relation)
+        assertEquals("13800000000", vm.state.value.detail!!.emergency.phone)
+        assertEquals("A 型", vm.state.value.detail!!.medical.bloodType)
+        assertEquals("青霉素", vm.state.value.detail!!.medical.allergies)
+
+        vm.closeDetail()
+        vm.openContact(2)
+        advanceUntilIdle()
+        assertTrue(vm.state.value.detail!!.emergency.isEmpty)
+        assertTrue(vm.state.value.detail!!.medical.isEmpty)
+
+        vm.closeDetail()
+        vm.openContact(1)
+        advanceUntilIdle()
+        assertEquals("王女士", vm.state.value.detail!!.emergency.name)
+        assertEquals("13800000000", vm.state.value.detail!!.emergency.phone)
+        assertEquals("青霉素", vm.state.value.detail!!.medical.allergies)
+        assertEquals("备注", vm.state.value.detail!!.medical.note)
+    }
+
+    // ---------- 外部应用跳转 ----------
+
+    @Test
+    fun externalLinkResolvesLookupThenFallbackId() = runVm {
+        loadWith(Contact(id = 1, name = "张三"), Contact(id = 3, name = "李四"))
+        repo.lookupMap["0r1-ABC"] = 3L
+        vm.handleExternalLink("content://com.android.contacts/contacts/lookup/0r1-ABC/1")
+        advanceUntilIdle()
+        assertEquals(ContactsScreen.DETAIL, vm.state.value.screen)
+        assertEquals(3L, vm.state.value.detail?.contactId)
+        assertEquals("李四", vm.state.value.detail?.contact?.displayName)
+
+        vm.closeDetail()
+        repo.lookupMap.clear()
+        vm.handleExternalLink("content://com.android.contacts/contacts/lookup/0r1-NOPE/1")
+        advanceUntilIdle()
+        assertEquals(ContactsScreen.DETAIL, vm.state.value.screen)
+        assertEquals(1L, vm.state.value.detail?.contactId)
+
+        vm.closeDetail()
+        vm.handleExternalLink("zenkitcontact://contact/lookup/0r1-NOPE")
+        advanceUntilIdle()
+        assertEquals(ContactsScreen.LIST, vm.state.value.screen)
+        assertEquals("未找到对应的联系人", messages().last())
+    }
+
+    @Test
+    fun externalLinkByIdOpensDetailAndMissingFallsBackHome() = runVm {
+        loadWith(Contact(id = 1, name = "张三"), Contact(id = 2, name = "李四"))
+        vm.handleExternalLink("zenkitcontact://contact/2")
+        advanceUntilIdle()
+        assertEquals(ContactsScreen.DETAIL, vm.state.value.screen)
+        assertEquals(2L, vm.state.value.detail?.contactId)
+
+        vm.handleExternalLink("zenkitcontact://contact?id=99")
+        advanceUntilIdle()
+        assertEquals(ContactsScreen.LIST, vm.state.value.screen)
+        assertEquals(MainTab.CONTACTS, vm.state.value.tab)
+        assertEquals("未找到对应的联系人", messages().last())
+
+        // 无法解析或为空：不崩溃也不提示
+        val eventCount = events.size
+        vm.handleExternalLink("https://example.com/contacts/1")
+        vm.handleExternalLink("")
+        vm.handleExternalLink(null)
+        advanceUntilIdle()
+        assertEquals(ContactsScreen.LIST, vm.state.value.screen)
+        assertEquals(eventCount, events.size)
+    }
+
+    @Test
+    fun externalLinkBeforePermissionOpensAfterGrant() = runVm {
+        repo.put(Contact(id = 1, name = "张三"))
+        vm.handleExternalLink("zenkitcontact://contact/1")
+        assertEquals(ContactsScreen.LIST, vm.state.value.screen)
+
+        env.permission = true
+        vm.onResume()
+        advanceUntilIdle()
+        assertEquals(ContactsScreen.DETAIL, vm.state.value.screen)
+        assertEquals(1L, vm.state.value.detail?.contactId)
+        assertEquals("张三", vm.state.value.detail?.contact?.displayName)
+    }
 }
 
 private class FakeContactsEnvironment : ContactsEnvironment {
@@ -750,6 +1177,8 @@ private class FakeContactsEnvironment : ContactsEnvironment {
     val documents = HashMap<String, String>()
     val avatarImages = HashMap<String, ByteArray>()
     var writeResult = true
+    val booleans = HashMap<String, Boolean>()
+    val strings = HashMap<String, String>()
 
     override fun hasReadPermission(): Boolean = permission
 
@@ -757,6 +1186,20 @@ private class FakeContactsEnvironment : ContactsEnvironment {
 
     override fun markPermissionRequested() {
         requested = true
+    }
+
+    override fun getBooleanPref(key: String, defaultValue: Boolean): Boolean =
+        booleans[key] ?: defaultValue
+
+    override fun putBooleanPref(key: String, value: Boolean) {
+        booleans[key] = value
+    }
+
+    override fun getStringPref(key: String, defaultValue: String): String =
+        strings[key] ?: defaultValue
+
+    override fun putStringPref(key: String, value: String) {
+        strings[key] = value
     }
 
     override fun readText(uri: String): String =
@@ -772,6 +1215,29 @@ private class FakeContactsEnvironment : ContactsEnvironment {
         avatarImages[uri] ?: throw java.io.IOException("无法读取所选图片")
 }
 
+private class FakeCallLogSource : CallLogSource {
+    var permission = false
+    var requested = false
+    var calls: List<CallLogEntry> = emptyList()
+    var operator: String? = null
+    var error: Throwable? = null
+
+    override fun hasReadPermission(): Boolean = permission
+
+    override fun wasPermissionRequested(): Boolean = requested
+
+    override fun markPermissionRequested() {
+        requested = true
+    }
+
+    override fun loadCalls(limit: Int): List<CallLogEntry> {
+        error?.let { throw it }
+        return calls.take(limit)
+    }
+
+    override fun networkOperatorName(): String? = operator
+}
+
 private class FakeContactsRepository : ContactsRepository {
     val contacts = LinkedHashMap<Long, Contact>()
     private var nextId = 1L
@@ -782,6 +1248,13 @@ private class FakeContactsRepository : ContactsRepository {
     var failStarIds: Set<Long> = emptySet()
     var createCalls = 0
     val starredCalls = ArrayList<Pair<Long, Boolean>>()
+    val summaryOverrides = HashMap<Long, ContactSummary>()
+    var ownerCard: MyCard? = null
+    var simContacts: List<ContactSummary> = emptyList()
+    var simCalls = 0
+    var mergeError: Throwable? = null
+    val mergedGroups = ArrayList<List<Long>>()
+    val lookupMap = HashMap<String, Long>()
 
     fun put(contact: Contact) {
         contacts[contact.id] = contact
@@ -791,7 +1264,7 @@ private class FakeContactsRepository : ContactsRepository {
     override fun loadSummaries(): List<ContactSummary> {
         loadSummariesError?.let { throw it }
         return contacts.values.map { c ->
-            ContactSummary(
+            summaryOverrides[c.id] ?: ContactSummary(
                 id = c.id,
                 displayName = c.displayName,
                 phones = c.phones.map { it.number },
@@ -801,6 +1274,21 @@ private class FakeContactsRepository : ContactsRepository {
             )
         }
     }
+
+    override fun loadOwnerCard(): MyCard? = ownerCard
+
+    override fun loadSimContacts(): List<ContactSummary> {
+        simCalls += 1
+        return simContacts
+    }
+
+    override fun mergeContacts(groups: List<List<Long>>): Int {
+        mergeError?.let { throw it }
+        groups.forEach { mergedGroups += it }
+        return groups.size
+    }
+
+    override fun findContactIdByLookup(lookupKey: String): Long? = lookupMap[lookupKey]
 
     override fun loadContact(id: Long): Contact? = contacts[id]
 
