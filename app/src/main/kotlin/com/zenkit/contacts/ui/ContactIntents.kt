@@ -22,7 +22,8 @@ object ContactIntents {
     fun dial(context: Context, number: String): Boolean = dialDetailed(context, number) != DialOutcome.UNAVAILABLE
 
     fun dialDetailed(context: Context, number: String): DialOutcome {
-        val target = PhoneFormatter.normalize(number).ifEmpty { number.trim() }
+        // 用 dialable 保留 *# 与 + 等拨号符号，normalize 只留数字会截断 *#100# 这类服务代码
+        val target = PhoneFormatter.dialable(number).ifEmpty { number.trim() }
         if (target.isEmpty()) return DialOutcome.UNAVAILABLE
         val uri = Uri.fromParts("tel", target, null)
         val explicit = Intent(Intent.ACTION_DIAL, uri).setPackage(PHONE_PACKAGE)

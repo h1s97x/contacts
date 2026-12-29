@@ -1170,6 +1170,20 @@ class ContactsViewModelTest {
         assertEquals("张三", vm.state.value.detail?.contact?.displayName)
     }
 
+    @Test
+    fun externalLinkIsConsumedOnlyOnceWhenResumeRacesWithIntent() = runVm {
+        loadWith(Contact(id = 1, name = "张三"))
+        repo.lookupMap["0r1-ABC"] = 1L
+        repo.lookupCalls = 0
+        vm.handleExternalLink("content://com.android.contacts/contacts/lookup/0r1-ABC/1")
+        // 未等协程跑完就触发 onResume，模拟 onNewIntent 与 onResume 同时到达
+        vm.onResume()
+        advanceUntilIdle()
+        assertEquals(ContactsScreen.DETAIL, vm.state.value.screen)
+        assertEquals(1L, vm.state.value.detail?.contactId)
+        assertEquals(1, repo.lookupCalls)
+    }
+
     // ---------- 健壮性回归 ----------
 
     @Test
@@ -1531,6 +1545,7 @@ private class FakeContactsRepository : ContactsRepository {
     var mergeError: Throwable? = null
     val mergedGroups = ArrayList<List<Long>>()
     val lookupMap = HashMap<String, Long>()
+    var lookupCalls = 0
 
     fun put(contact: Contact) {
         contacts[contact.id] = contact
@@ -1568,7 +1583,10 @@ private class FakeContactsRepository : ContactsRepository {
         return groups.size
     }
 
-    override fun findContactIdByLookup(lookupKey: String): Long? = lookupMap[lookupKey]
+    override fun findContactIdByLookup(lookupKey: String): Long? {
+        lookupCalls += 1
+        return lookupMap[lookupKey]
+    }
 
     override fun loadContact(id: Long): Contact? = contacts[id]
 

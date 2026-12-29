@@ -63,6 +63,21 @@ class PhoneFormatterTest {
     }
 
     @Test
+    fun dialableKeepsServiceCodeSymbolsAndStripsSeparators() {
+        assertEquals("*100#", PhoneFormatter.dialable("*100#"))
+        assertEquals("+8613800138000", PhoneFormatter.dialable("+86 138-0013-8000"))
+        assertEquals("01012345678", PhoneFormatter.dialable("(010) 1234.5678"))
+        assertEquals("**61*13800138000#", PhoneFormatter.dialable("**61*13800138000#"))
+        assertEquals("10086,1;2", PhoneFormatter.dialable("10086,1;2"))
+        // 仅符号没有数字时视为无效拨号
+        assertEquals("", PhoneFormatter.dialable("+"))
+        assertEquals("", PhoneFormatter.dialable("##"))
+        assertEquals("", PhoneFormatter.dialable("abc"))
+        assertEquals("", PhoneFormatter.dialable(""))
+        assertEquals("", PhoneFormatter.dialable("   "))
+    }
+
+    @Test
     fun digitCountCountsDigits() {
         assertEquals(11, PhoneFormatter.digitCount("138-0013-8000"))
         assertEquals(0, PhoneFormatter.digitCount(""))

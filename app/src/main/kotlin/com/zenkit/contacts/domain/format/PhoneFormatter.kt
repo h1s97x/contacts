@@ -17,6 +17,17 @@ object PhoneFormatter {
 
     fun digits(raw: String): String = raw.filter { it.isDigit() }
 
+    /**
+     * 拨号用号码：只去掉空格、横线、括号、点等展示分隔符，
+     * 保留数字、`+`（前导或中间）、`*`、`#` 以及 `,`（暂停）、`;`（等待），避免 `*100#` 这类代码被截断。
+     */
+    fun dialable(raw: String): String {
+        val trimmed = raw.trim()
+        if (trimmed.isEmpty()) return ""
+        val kept = trimmed.filter { it.isDigit() || it == '+' || it == '*' || it == '#' || it == ',' || it == ';' }
+        return if (kept.any { it.isDigit() }) kept else ""
+    }
+
     /** 用于去重、搜索比对的键：去掉中国区号 0086 / 86。 */
     fun canonicalKey(raw: String): String {
         var d = digits(raw)

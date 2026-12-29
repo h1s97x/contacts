@@ -1246,12 +1246,10 @@ class ContactsViewModel(
     }
 
     private fun consumePendingExternalLink() {
+        // 先同步取走再解析，避免 onNewIntent 与 onResume 同时进入时重复解析 / 重复打开
         val raw = pendingExternalLink ?: return
-        val link = ExternalContactLink.parse(raw)
-        if (link == null) {
-            pendingExternalLink = null
-            return
-        }
+        pendingExternalLink = null
+        val link = ExternalContactLink.parse(raw) ?: return
         viewModelScope.launch {
             val found = io {
                 val id = when (link) {
@@ -1261,7 +1259,6 @@ class ContactsViewModel(
                 }
                 if (id != null) repository.loadContact(id)?.id else null
             }.getOrNull()
-            pendingExternalLink = null
             if (found != null) {
                 _state.update {
                     it.copy(
