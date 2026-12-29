@@ -96,6 +96,20 @@ object VCard {
 
     // ---------- 读取 ----------
 
+    /** 字节流转文本：去 UTF-8 BOM，优先按 UTF-8 严格解码，失败时回退 GBK（老式中文 vCard）。 */
+    fun decode(bytes: ByteArray): String {
+        val start = if (bytes.size >= 3 && bytes[0] == 0xEF.toByte() && bytes[1] == 0xBB.toByte() && bytes[2] == 0xBF.toByte()) 3 else 0
+        val body = if (start == 0) bytes else bytes.copyOfRange(start, bytes.size)
+        val decoder = Charsets.UTF_8.newDecoder()
+            .onMalformedInput(java.nio.charset.CodingErrorAction.REPORT)
+            .onUnmappableCharacter(java.nio.charset.CodingErrorAction.REPORT)
+        return try {
+            decoder.decode(java.nio.ByteBuffer.wrap(body)).toString()
+        } catch (_: java.nio.charset.CharacterCodingException) {
+            String(body, Charset.forName("GBK"))
+        }
+    }
+
     fun parse(text: String): List<ContactDraft> {
         val result = ArrayList<ContactDraft>()
         var card: CardBuilder? = null

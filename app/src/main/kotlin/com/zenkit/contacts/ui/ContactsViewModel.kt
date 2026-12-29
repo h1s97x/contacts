@@ -19,10 +19,11 @@ import com.zenkit.contacts.domain.model.ContactPhone
 import com.zenkit.contacts.domain.model.ContactSummary
 import com.zenkit.contacts.domain.search.ContactSearch
 import com.zenkit.contacts.domain.validation.ContactValidator
-import com.zenkit.contacts.permissions.ContactsPermissions
+import com.zenkit.contacts.domain.vcard.VCard
 import com.zenkit.contacts.ui.selection.BatchOutcome
 import com.zenkit.contacts.ui.selection.SelectionOps
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -34,13 +35,18 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.time.LocalDate
+import java.time.format.DateTimeFormatter
 
 class ContactsViewModel(
     private val repository: ContactsRepository,
-    private val appContext: Context,
+    private val environment: ContactsEnvironment,
+    private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
 ) : ViewModel() {
 
-    private val prefs = appContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+    constructor(repository: ContactsRepository, appContext: Context) :
+        this(repository, AndroidContactsEnvironment(appContext), Dispatchers.IO)
+
     private val _state = MutableStateFlow(ContactsUiState())
     val state: StateFlow<ContactsUiState> = _state.asStateFlow()
 
@@ -49,10 +55,11 @@ class ContactsViewModel(
 
     private var loadJob: Job? = null
     private var detailJob: Job? = null
+    private var pendingExport: PendingExport? = null
 
     /** 每次回到前台调用：同步权限状态并按需刷新列表/详情。 */
     fun onResume() {
-        if (ContactsPermissions.hasRead(appContext)) {
+        if (environment.hasReadPermission()) {
             val wasGranted = _state.value.permission == PermissionUiState.GRANTED
             _state.update { it.copy(permission = PermissionUiState.GRANTED) }
             if (loadJob?.isActive != true) {
@@ -63,7 +70,7 @@ class ContactsViewModel(
                 current.detail?.let { refreshDetail(it.contactId, showLoading = false) }
             }
         } else {
-            val requested = prefs.getBoolean(KEY_PERMISSION_REQUESTED, false)
+            val requested = environment.wasPermissionRequested()
             _state.update {
                 it.copy(permission = if (requested) PermissionUiState.DENIED else PermissionUiState.ONBOARDING)
             }
@@ -76,8 +83,8 @@ class ContactsViewModel(
 
     /** 系统权限弹窗返回后调用（无论授权与否）。 */
     fun onPermissionResult() {
-        prefs.edit().putBoolean(KEY_PERMISSION_REQUESTED, true).apply()
-        if (ContactsPermissions.hasRead(appContext)) {
+        environment.markPermissionRequested()
+        if (environment.hasReadPermission()) {
             val wasGranted = _state.value.permission == PermissionUiState.GRANTED
             _state.update { it.copy(permission = PermissionUiState.GRANTED) }
             if (!wasGranted) loadSummaries(showLoading = true)
@@ -602,6 +609,99 @@ class ContactsViewModel(
         return BatchOutcome(action = action, total = ids.size, succeeded = succeeded, failure = failure)
     }
 
+    // ---------- vCard 导入 / 导出 ----------
+
+    /** 从用户所选文档导入 vCard（支持一个文件里多张名片）。 */
+    fun importVCard(uri: String) {
+        if (_state.value.vcardBusy) return
+        _state.update { it.copy(vcardBusy = true) }
+        viewModelScope.launch {
+            val result = io {
+                val drafts = VCard.parse(environment.readText(uri))
+                var succeeded = 0
+                var failure: String? = null
+                for (draft in drafts) {
+                    try {
+                        repository.createContact(draft)
+                        succeeded += 1
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        if (failure == null) failure = errorMessage(e, "请稍后重试")
+                    }
+                }
+                ImportOutcome(total = drafts.size, succeeded = succeeded, failure = failure)
+            }
+            result.onSuccess { outcome ->
+                _state.update { it.copy(vcardBusy = false) }
+                val message = when {
+                    outcome.total == 0 -> "文件中没有可导入的联系人"
+                    outcome.succeeded == outcome.total -> "已导入 ${outcome.succeeded} 位联系人"
+                    outcome.succeeded == 0 -> "导入失败：${outcome.failure ?: "请稍后重试"}"
+                    else -> "已导入 ${outcome.succeeded} 位联系人，${outcome.total - outcome.succeeded} 位失败：${outcome.failure.orEmpty()}"
+                }
+                _events.tryEmit(ContactsEvent.Message(message))
+                if (outcome.succeeded > 0) loadSummaries(showLoading = false)
+            }.onFailure { e ->
+                _state.update { it.copy(vcardBusy = false) }
+                _events.tryEmit(ContactsEvent.Message("导入失败：${errorMessage(e, "无法读取所选文件")}"))
+            }
+        }
+    }
+
+    /** 导出全部联系人：数据读齐后请界面弹出保存位置选择（RequestSaveVCard）。 */
+    fun exportAll() {
+        if (_state.value.vcardBusy) return
+        val ids = _state.value.allContacts.map { it.id }
+        if (ids.isEmpty()) {
+            _events.tryEmit(ContactsEvent.Message("暂无可导出的联系人"))
+            return
+        }
+        _state.update { it.copy(vcardBusy = true) }
+        viewModelScope.launch {
+            val result = io {
+                val contacts = ids.mapNotNull { repository.loadContact(it) }
+                contacts.size to VCard.writeAll(contacts)
+            }
+            result.onSuccess { (count, text) ->
+                _state.update { it.copy(vcardBusy = false) }
+                if (count == 0) {
+                    _events.tryEmit(ContactsEvent.Message("暂无可导出的联系人"))
+                } else {
+                    pendingExport = PendingExport(count, text)
+                    val name = "contacts-${LocalDate.now().format(DateTimeFormatter.BASIC_ISO_DATE)}.vcf"
+                    _events.tryEmit(ContactsEvent.RequestSaveVCard(name))
+                }
+            }.onFailure { e ->
+                _state.update { it.copy(vcardBusy = false) }
+                _events.tryEmit(ContactsEvent.Message(if (e is SecurityException) "没有读取联系人的权限" else "导出失败，请稍后重试"))
+            }
+        }
+    }
+
+    /** 用户在系统保存对话框选好位置后调用。 */
+    fun saveVCardTo(uri: String) {
+        val pending = pendingExport ?: return
+        viewModelScope.launch {
+            val result = io { environment.writeText(uri, pending.text) }
+            result.onSuccess { written ->
+                if (written) {
+                    pendingExport = null
+                    _events.tryEmit(ContactsEvent.Message("已导出 ${pending.count} 位联系人"))
+                } else {
+                    _events.tryEmit(ContactsEvent.Message("导出失败，请稍后重试"))
+                }
+            }.onFailure {
+                _events.tryEmit(ContactsEvent.Message("导出失败，请稍后重试"))
+            }
+        }
+    }
+
+    /** 用户取消选择保存位置。 */
+    fun cancelExport() {
+        pendingExport = null
+    }
+
     // ---------- 工具 ----------
 
     private fun ContactsUiState.withContacts(list: List<ContactSummary>): ContactsUiState {
@@ -649,7 +749,7 @@ class ContactsViewModel(
         else -> fallback
     }
 
-    private suspend fun <T> io(block: () -> T): Result<T> = withContext(Dispatchers.IO) {
+    private suspend fun <T> io(block: () -> T): Result<T> = withContext(ioDispatcher) {
         try {
             Result.success(block())
         } catch (e: CancellationException) {
@@ -660,9 +760,6 @@ class ContactsViewModel(
     }
 
     companion object {
-        private const val PREFS_NAME = "contacts_prefs"
-        private const val KEY_PERMISSION_REQUESTED = "permission_requested"
-
         fun factory(repository: ContactsRepository, appContext: Context): ViewModelProvider.Factory = viewModelFactory {
             initializer {
                 ContactsViewModel(repository, appContext.applicationContext)
@@ -670,3 +767,7 @@ class ContactsViewModel(
         }
     }
 }
+
+private data class ImportOutcome(val total: Int, val succeeded: Int, val failure: String?)
+
+private data class PendingExport(val count: Int, val text: String)

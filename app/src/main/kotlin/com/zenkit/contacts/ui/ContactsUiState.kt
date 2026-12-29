@@ -39,6 +39,7 @@ data class ContactsUiState(
     val confirm: ConfirmDialogState? = null,
     val selection: Set<Long> = emptySet(),
     val batchBusy: Boolean = false,
+    val vcardBusy: Boolean = false,
 ) {
     val totalCount: Int get() = allContacts.size
     val starredCount: Int get() = allContacts.count { it.starred }
@@ -116,4 +117,7 @@ data class ConfirmDialogState(
 sealed interface ContactsEvent {
     data class Message(val text: String) : ContactsEvent
     data object RequestPermission : ContactsEvent
+
+    /** 请界面用系统保存对话框让用户选择导出位置（文件建议名）。 */
+    data class RequestSaveVCard(val suggestedName: String) : ContactsEvent
 }

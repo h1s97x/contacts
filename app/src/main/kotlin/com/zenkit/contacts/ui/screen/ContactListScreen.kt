@@ -1,6 +1,8 @@
 package com.zenkit.contacts.ui.screen
 
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
@@ -59,6 +61,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -122,6 +126,11 @@ fun ContactListScreen(state: ContactsUiState, viewModel: ContactsViewModel) {
     var searching by rememberSaveable { mutableStateOf(false) }
     val listState = rememberLazyListState()
     val selectionMode = state.selectionMode
+    val importLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument(),
+    ) { uri ->
+        if (uri != null) viewModel.importVCard(uri.toString())
+    }
 
     val closeSearch: () -> Unit = {
         searching = false
@@ -177,9 +186,20 @@ fun ContactListScreen(state: ContactsUiState, viewModel: ContactsViewModel) {
                             totalCount = state.totalCount,
                             starredCount = state.starredCount,
                             collapsed = collapsed,
+                            actionsEnabled = !state.vcardBusy,
                             onSearch = {
                                 haptics.tick()
                                 searching = true
+                            },
+                            onImport = {
+                                haptics.tick()
+                                runCatching {
+                                    importLauncher.launch(arrayOf("text/x-vcard", "text/vcard", "text/plain", "*/*"))
+                                }.onFailure { viewModel.notify("未找到可用的文件管理器") }
+                            },
+                            onExport = {
+                                haptics.tick()
+                                viewModel.exportAll()
                             },
                         )
 
@@ -442,9 +462,13 @@ private fun TitleHeader(
     totalCount: Int,
     starredCount: Int,
     collapsed: Boolean,
+    actionsEnabled: Boolean,
     onSearch: () -> Unit,
+    onImport: () -> Unit,
+    onExport: () -> Unit,
 ) {
     val palette = LocalContactsPalette.current
+    var menuOpen by remember { mutableStateOf(false) }
     val topPadding by animateDpAsState(
         targetValue = if (collapsed) 4.dp else 10.dp,
         animationSpec = tween(220),
@@ -481,6 +505,54 @@ private fun TitleHeader(
             description = "搜索联系人",
             onClick = onSearch,
         )
+        Spacer(Modifier.width(8.dp))
+        Box {
+            HeaderIconButton(
+                icon = AppIconKind.More,
+                description = "更多操作",
+                onClick = { menuOpen = true },
+            )
+            DropdownMenu(
+                expanded = menuOpen,
+                onDismissRequest = { menuOpen = false },
+                shape = ContactsShapes.Menu,
+                containerColor = palette.surface,
+                shadowElevation = 8.dp,
+            ) {
+                DropdownMenuItem(
+                    text = { Text("导入 vCard", style = MaterialTheme.typography.bodyMedium) },
+                    leadingIcon = {
+                        AppIcon(
+                            kind = AppIconKind.Import,
+                            contentDescription = null,
+                            modifier = Modifier.size(20.dp),
+                            tint = palette.onAccentSoft,
+                        )
+                    },
+                    enabled = actionsEnabled,
+                    onClick = {
+                        menuOpen = false
+                        onImport()
+                    },
+                )
+                DropdownMenuItem(
+                    text = { Text("导出全部联系人", style = MaterialTheme.typography.bodyMedium) },
+                    leadingIcon = {
+                        AppIcon(
+                            kind = AppIconKind.Export,
+                            contentDescription = null,
+                            modifier = Modifier.size(20.dp),
+                            tint = palette.onAccentSoft,
+                        )
+                    },
+                    enabled = actionsEnabled && totalCount > 0,
+                    onClick = {
+                        menuOpen = false
+                        onExport()
+                    },
+                )
+            }
+        }
     }
 }
 

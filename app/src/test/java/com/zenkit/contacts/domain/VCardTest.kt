@@ -174,4 +174,17 @@ class VCardTest {
         assertTrue(VCard.parse("").isEmpty())
         assertTrue(VCard.parse("hello world\r\nnot a vcard").isEmpty())
     }
+
+    @Test
+    fun decodeBytesStripsUtf8BomAndFallsBackToGbk() {
+        val content = "BEGIN:VCARD\r\nVERSION:3.0\r\nFN:张三\r\nEND:VCARD\r\n"
+        assertEquals(content, VCard.decode(content.toByteArray(Charsets.UTF_8)))
+        val bom = byteArrayOf(0xEF.toByte(), 0xBB.toByte(), 0xBF.toByte()) + content.toByteArray(Charsets.UTF_8)
+        assertEquals(content, VCard.decode(bom))
+        // GBK 编码的整张名片（UTF-8 解码会失败）：FN 的“张三”为 D5 C5 C8 FD
+        val gbk = "BEGIN:VCARD\r\nVERSION:3.0\r\nFN:".toByteArray(Charsets.US_ASCII) +
+            byteArrayOf(0xD5.toByte(), 0xC5.toByte(), 0xC8.toByte(), 0xFD.toByte()) +
+            "\r\nEND:VCARD\r\n".toByteArray(Charsets.US_ASCII)
+        assertEquals("张三", VCard.parse(VCard.decode(gbk)).single().name)
+    }
 }

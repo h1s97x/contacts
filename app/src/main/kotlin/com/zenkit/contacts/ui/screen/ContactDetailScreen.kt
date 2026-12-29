@@ -54,6 +54,7 @@ import androidx.compose.ui.unit.dp
 import com.zenkit.contacts.domain.date.ContactDates
 import com.zenkit.contacts.domain.format.PhoneFormatter
 import com.zenkit.contacts.domain.model.Contact
+import com.zenkit.contacts.domain.vcard.VCard
 import com.zenkit.contacts.ui.ContactIntents
 import com.zenkit.contacts.ui.ContactsViewModel
 import com.zenkit.contacts.ui.DetailUiState
@@ -71,6 +72,7 @@ import java.time.LocalDate
 @Composable
 fun ContactDetailScreen(detail: DetailUiState, viewModel: ContactsViewModel) {
     val palette = LocalContactsPalette.current
+    val context = LocalContext.current
     val contact = detail.contact
 
     Column(
@@ -89,6 +91,15 @@ fun ContactDetailScreen(detail: DetailUiState, viewModel: ContactsViewModel) {
             TopIconButton(icon = AppIconKind.Back, description = "返回", onClick = viewModel::closeDetail)
             Spacer(Modifier.weight(1f))
             if (contact != null) {
+                TopIconButton(
+                    icon = AppIconKind.Share,
+                    description = "分享联系人",
+                    onClick = {
+                        val shared = ContactIntents.shareVCard(context, contact.displayName, VCard.write(contact))
+                        if (!shared) viewModel.notify("未找到可用的分享应用")
+                    },
+                )
+                Spacer(Modifier.width(8.dp))
                 StarButton(starred = contact.starred, onClick = viewModel::requestStarToggle)
                 Spacer(Modifier.width(8.dp))
                 TopIconButton(icon = AppIconKind.Edit, description = "编辑联系人", onClick = viewModel::editContact)

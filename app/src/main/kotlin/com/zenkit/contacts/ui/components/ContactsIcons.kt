@@ -40,6 +40,10 @@ enum class AppIconKind {
     Settings,
     Person,
     Check,
+    Share,
+    More,
+    Import,
+    Export,
 }
 
 @Composable
@@ -278,8 +282,54 @@ fun AppIcon(
                 }
                 drawPath(path, color = tint, style = lineStyle)
             }
+
+            AppIconKind.Share -> {
+                drawLine(tint, pt(8.5f, 10.9f), pt(15.5f, 6.8f), stroke, StrokeCap.Round)
+                drawLine(tint, pt(8.5f, 13.1f), pt(15.5f, 17.2f), stroke, StrokeCap.Round)
+                drawCircle(tint, radius = 2.4f * scale, center = pt(17.6f, 5.4f), style = lineStyle)
+                drawCircle(tint, radius = 2.4f * scale, center = pt(6.4f, 12f), style = lineStyle)
+                drawCircle(tint, radius = 2.4f * scale, center = pt(17.6f, 18.6f), style = lineStyle)
+            }
+
+            AppIconKind.More -> {
+                drawCircle(tint, radius = 1.8f * scale, center = pt(6f, 12f))
+                drawCircle(tint, radius = 1.8f * scale, center = pt(12f, 12f))
+                drawCircle(tint, radius = 1.8f * scale, center = pt(18f, 12f))
+            }
+
+            AppIconKind.Import -> {
+                drawLine(tint, pt(12f, 4f), pt(12f, 14.6f), stroke, StrokeCap.Round)
+                val arrow = Path().apply {
+                    moveTo(7.4f * scale, 10.2f * scale)
+                    lineTo(12f * scale, 14.8f * scale)
+                    lineTo(16.6f * scale, 10.2f * scale)
+                }
+                drawPath(arrow, color = tint, style = lineStyle)
+                drawPath(trayPath(scale), color = tint, style = lineStyle)
+            }
+
+            AppIconKind.Export -> {
+                drawLine(tint, pt(12f, 15.2f), pt(12f, 4.6f), stroke, StrokeCap.Round)
+                val arrow = Path().apply {
+                    moveTo(7.4f * scale, 9f * scale)
+                    lineTo(12f * scale, 4.4f * scale)
+                    lineTo(16.6f * scale, 9f * scale)
+                }
+                drawPath(arrow, color = tint, style = lineStyle)
+                drawPath(trayPath(scale), color = tint, style = lineStyle)
+            }
         }
     }
+}
+
+/** 导出 / 导入图标共用的底部托盘。 */
+private fun trayPath(scale: Float): Path = Path().apply {
+    moveTo(4.5f * scale, 15.2f * scale)
+    lineTo(4.5f * scale, 18f * scale)
+    cubicTo(4.5f * scale, 19.1f * scale, 5.4f * scale, 20f * scale, 6.5f * scale, 20f * scale)
+    lineTo(17.5f * scale, 20f * scale)
+    cubicTo(18.6f * scale, 20f * scale, 19.5f * scale, 19.1f * scale, 19.5f * scale, 18f * scale)
+    lineTo(19.5f * scale, 15.2f * scale)
 }
 
 private fun starPath(scale: Float): Path {

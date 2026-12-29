@@ -83,6 +83,12 @@ fun ContactsApp(viewModel: ContactsViewModel) {
         viewModel.onPermissionResult()
     }
 
+    val saveVCardLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("text/x-vcard"),
+    ) { uri ->
+        if (uri != null) viewModel.saveVCardTo(uri.toString()) else viewModel.cancelExport()
+    }
+
     LaunchedEffect(viewModel) {
         viewModel.events.collect { event ->
             when (event) {
@@ -92,6 +98,13 @@ fun ContactsApp(viewModel: ContactsViewModel) {
                 }
                 ContactsEvent.RequestPermission -> {
                     runCatching { permissionLauncher.launch(ContactsPermissions.ALL) }
+                }
+                is ContactsEvent.RequestSaveVCard -> {
+                    runCatching { saveVCardLauncher.launch(event.suggestedName) }.onFailure {
+                        viewModel.cancelExport()
+                        snackbarHostState.currentSnackbarData?.dismiss()
+                        snackbarHostState.showSnackbar("未找到可用的文件管理器")
+                    }
                 }
             }
         }

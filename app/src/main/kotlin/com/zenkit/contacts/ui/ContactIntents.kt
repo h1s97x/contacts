@@ -29,6 +29,22 @@ object ContactIntents {
         return start(context, Intent(Intent.ACTION_SENDTO, Uri.fromParts("mailto", target, null)))
     }
 
+    /** 分享单张 vCard：优先 text/x-vcard，没有应用可处理时退回纯文本。 */
+    fun shareVCard(context: Context, title: String, vcard: String): Boolean {
+        val subject = title.trim().ifEmpty { "联系人" }
+        if (sendChooser(context, "text/x-vcard", subject, vcard)) return true
+        return sendChooser(context, "text/plain", subject, vcard)
+    }
+
+    private fun sendChooser(context: Context, mimeType: String, subject: String, text: String): Boolean {
+        val send = Intent(Intent.ACTION_SEND).apply {
+            type = mimeType
+            putExtra(Intent.EXTRA_SUBJECT, subject)
+            putExtra(Intent.EXTRA_TEXT, text)
+        }
+        return start(context, Intent.createChooser(send, "分享联系人"))
+    }
+
     private fun start(context: Context, intent: Intent): Boolean = try {
         context.startActivity(intent)
         true
