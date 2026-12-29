@@ -40,4 +40,22 @@ object ContactIndex {
     /** 排序权重：A=0 … Z=25，#=26。 */
     fun order(key: String): Int =
         if (key == OTHER) 26 else (key.firstOrNull()?.let { it - 'A' } ?: 26).coerceIn(0, 26)
+
+    /** 按顺序截取前 [limit] 位联系人用于增量渲染；分组超出上限时截断该组，后续分组不再包含。 */
+    fun window(sections: List<ContactSection>, limit: Int): List<ContactSection> {
+        if (limit <= 0) return emptyList()
+        var remaining = limit
+        val result = ArrayList<ContactSection>(sections.size)
+        for (section in sections) {
+            if (remaining <= 0) break
+            if (section.contacts.size <= remaining) {
+                result.add(section)
+                remaining -= section.contacts.size
+            } else {
+                result.add(section.copy(contacts = section.contacts.take(remaining)))
+                remaining = 0
+            }
+        }
+        return result
+    }
 }

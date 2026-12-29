@@ -1,5 +1,6 @@
 package com.zenkit.contacts.ui
 
+import com.zenkit.contacts.domain.index.ContactIndex
 import com.zenkit.contacts.domain.index.ContactSection
 import com.zenkit.contacts.domain.model.Contact
 import com.zenkit.contacts.domain.model.ContactDraft
@@ -40,17 +41,29 @@ data class ContactsUiState(
     val selection: Set<Long> = emptySet(),
     val batchBusy: Boolean = false,
     val vcardBusy: Boolean = false,
+    val renderLimit: Int = PAGE_SIZE,
 ) {
     val totalCount: Int get() = allContacts.size
     val starredCount: Int get() = allContacts.count { it.starred }
     val visibleCount: Int get() = sections.sumOf { it.contacts.size }
     val filtersActive: Boolean get() = query.isNotBlank() || starredOnly
 
+    /** 实际交给列表渲染的增量窗口，避免超大通讯录一次组合全部行。 */
+    val displaySections: List<ContactSection>
+        get() = ContactIndex.window(sections, renderLimit)
+
+    /** 是否还有尚未进入渲染窗口的联系人。 */
+    val hasMore: Boolean get() = displaySections.sumOf { it.contacts.size } < visibleCount
+
     /** 多选模式：选中至少一位联系人即进入。 */
     val selectionMode: Boolean get() = selection.isNotEmpty()
     val selectedCount: Int get() = selection.size
     val visibleIds: Set<Long> get() = sections.flatMapTo(HashSet()) { section -> section.contacts.map { it.id } }
     val allVisibleSelected: Boolean get() = visibleIds.isNotEmpty() && visibleIds.all { it in selection }
+
+    companion object {
+        const val PAGE_SIZE = 80
+    }
 }
 
 data class DetailUiState(

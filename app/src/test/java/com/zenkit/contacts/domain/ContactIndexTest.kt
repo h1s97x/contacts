@@ -64,4 +64,36 @@ class ContactIndexTest {
         val sections = ContactIndex.buildSections(listOf(summary(1, "张三")))
         assertEquals(listOf("Z"), sections.map { it.key })
     }
+
+    @Test
+    fun windowTruncatesAcrossSections() {
+        val contacts = listOf(
+            summary(1, "Alice"),
+            summary(2, "Amy"),
+            summary(3, "Bob"),
+            summary(4, "张三"),
+            summary(5, "123"),
+        )
+        val sections = ContactIndex.buildSections(contacts)
+        assertEquals(listOf("A", "B", "Z", "#"), sections.map { it.key })
+
+        // 截断在 A 组中间
+        val firstTwo = ContactIndex.window(sections, 2)
+        assertEquals(listOf("A"), firstTwo.map { it.key })
+        assertEquals(listOf("Alice", "Amy"), firstTwo.single().contacts.map { it.displayName })
+
+        // 跨组截断：A(2) + B(1) + Z 组只取前 1 位
+        val four = ContactIndex.window(sections, 4)
+        assertEquals(listOf("A", "B", "Z"), four.map { it.key })
+        assertEquals(listOf("张三"), four.last().contacts.map { it.displayName })
+
+        // 上限不小于总数返回全部
+        assertEquals(sections, ContactIndex.window(sections, 5))
+        assertEquals(sections, ContactIndex.window(sections, 99))
+
+        // 非正上限返回空
+        assertTrue(ContactIndex.window(sections, 0).isEmpty())
+        assertTrue(ContactIndex.window(sections, -3).isEmpty())
+        assertTrue(ContactIndex.window(emptyList(), 10).isEmpty())
+    }
 }

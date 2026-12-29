@@ -109,6 +109,24 @@ class ContactsViewModel(
         _state.update { it.withFilter(query = "", starredOnly = false) }
     }
 
+    /** 列表滚动到增量窗口底部时加载下一页。 */
+    fun loadMore() {
+        if (!_state.value.hasMore) return
+        _state.update { it.copy(renderLimit = it.renderLimit + ContactsUiState.PAGE_SIZE) }
+    }
+
+    /** 字母索引跳到尚未渲染的分组：把渲染窗口扩大到该分组末尾。 */
+    fun expandToSection(key: String) {
+        val st = _state.value
+        if (st.displaySections.any { it.key == key }) return
+        val targetIndex = st.sections.indexOfFirst { it.key == key }
+        if (targetIndex < 0) return
+        val needed = st.sections.take(targetIndex + 1).sumOf { it.contacts.size }
+        if (needed > st.renderLimit) {
+            _state.update { it.copy(renderLimit = needed) }
+        }
+    }
+
     fun notify(text: String) {
         _events.tryEmit(ContactsEvent.Message(text))
     }
@@ -729,6 +747,7 @@ class ContactsViewModel(
             starredOnly = starredOnly,
             sections = nextSections,
             selection = SelectionOps.prune(selection, visible),
+            renderLimit = ContactsUiState.PAGE_SIZE,
         )
     }
 

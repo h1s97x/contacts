@@ -599,6 +599,77 @@ class ContactsViewModelTest {
         assertEquals("导出失败，请稍后重试", messages().last())
         assertTrue(env.documents.isEmpty())
     }
+
+    // ---------- 增量渲染 ----------
+
+    @Test
+    fun incrementalWindowLoadsMoreUntilAllRendered() = runVm {
+        val many = (1..200).map { Contact(id = it.toLong(), name = "A%03d".format(it)) }
+        loadWith(*many.toTypedArray())
+        val initial = vm.state.value
+        assertEquals(200, initial.visibleCount)
+        assertEquals(ContactsUiState.PAGE_SIZE, initial.renderLimit)
+        assertEquals(80, initial.displaySections.sumOf { it.contacts.size })
+        assertTrue(initial.hasMore)
+
+        vm.loadMore()
+        assertEquals(160, vm.state.value.renderLimit)
+        assertEquals(160, vm.state.value.displaySections.sumOf { it.contacts.size })
+        assertTrue(vm.state.value.hasMore)
+
+        vm.loadMore()
+        assertEquals(200, vm.state.value.displaySections.sumOf { it.contacts.size })
+        assertFalse(vm.state.value.hasMore)
+
+        // 已无更多时再调用不再扩大窗口
+        vm.loadMore()
+        assertEquals(240, vm.state.value.renderLimit)
+    }
+
+    @Test
+    fun expandToSectionGrowsWindowToReachTarget() = runVm {
+        val names = (1..85).map { "A%03d".format(it) } + listOf("Zeta", "Zoe")
+        val contacts = names.mapIndexed { index, name -> Contact(id = index + 1L, name = name) }
+        loadWith(*contacts.toTypedArray())
+        assertEquals(listOf("A"), vm.state.value.displaySections.map { it.key })
+        assertTrue(vm.state.value.hasMore)
+
+        // 不存在的分组不改变窗口
+        vm.expandToSection("Q")
+        assertEquals(ContactsUiState.PAGE_SIZE, vm.state.value.renderLimit)
+
+        // 已渲染的分组不改变窗口
+        vm.expandToSection("A")
+        assertEquals(ContactsUiState.PAGE_SIZE, vm.state.value.renderLimit)
+
+        // 目标分组 Z 在窗口之外：窗口扩大到覆盖 Z 组末尾
+        vm.expandToSection("Z")
+        val state = vm.state.value
+        assertEquals(87, state.renderLimit)
+        assertEquals(listOf("A", "Z"), state.displaySections.map { it.key })
+        assertEquals(listOf("Zeta", "Zoe"), state.displaySections.last().contacts.map { it.displayName })
+        assertFalse(state.hasMore)
+    }
+
+    @Test
+    fun filterChangeResetsRenderLimit() = runVm {
+        val many = (1..200).map { Contact(id = it.toLong(), name = "A%03d".format(it)) }
+        loadWith(*many.toTypedArray())
+        vm.loadMore()
+        vm.loadMore()
+        assertEquals(240, vm.state.value.renderLimit)
+
+        vm.onQueryChange("A1")
+        assertEquals(ContactsUiState.PAGE_SIZE, vm.state.value.renderLimit)
+        assertTrue(vm.state.value.visibleCount > 0)
+        assertTrue(vm.state.value.displaySections.sumOf { it.contacts.size } <= ContactsUiState.PAGE_SIZE)
+
+        vm.loadMore()
+        assertEquals(ContactsUiState.PAGE_SIZE * 2, vm.state.value.renderLimit)
+        vm.clearFilters()
+        assertEquals(ContactsUiState.PAGE_SIZE, vm.state.value.renderLimit)
+        assertEquals(80, vm.state.value.displaySections.sumOf { it.contacts.size })
+    }
 }
 
 private class FakeContactsEnvironment : ContactsEnvironment {

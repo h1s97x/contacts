@@ -98,6 +98,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.zenkit.contacts.domain.format.PhoneFormatter
+import com.zenkit.contacts.domain.index.ContactIndex
 import com.zenkit.contacts.domain.model.ContactSummary
 import com.zenkit.contacts.ui.ContactsUiState
 import com.zenkit.contacts.ui.ContactsViewModel
@@ -155,14 +156,29 @@ fun ContactListScreen(state: ContactsUiState, viewModel: ContactsViewModel) {
 
     // 会话内只播放一次入场动效的已出现联系人 id（普通集合，避免触发额外重组）
     val animatedIds = remember { hashSetOf<Long>() }
-    val headerIndex = remember(state.sections) {
+    // 增量渲染窗口：超大通讯录只组合前 renderLimit 位，滚动到底部或点索引条时再扩大
+    val displaySections = remember(state.sections, state.renderLimit) {
+        ContactIndex.window(state.sections, state.renderLimit)
+    }
+    val headerIndex = remember(displaySections) {
         var index = 0
         val map = HashMap<String, Int>()
-        state.sections.forEach { section ->
+        displaySections.forEach { section ->
             map[section.key] = index
             index += 1 + section.contacts.size
         }
         map
+    }
+    val availableKeys = remember(state.sections) { state.sections.mapTo(HashSet()) { it.key } }
+    val sectionTotals = remember(state.sections) {
+        state.sections.associate { it.key to it.contacts.size }
+    }
+    var pendingScrollKey by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(pendingScrollKey, headerIndex) {
+        val key = pendingScrollKey ?: return@LaunchedEffect
+        val target = headerIndex[key] ?: return@LaunchedEffect
+        listState.scrollToItem(target)
+        pendingScrollKey = null
     }
 
     Box(Modifier.fillMaxSize()) {
@@ -337,16 +353,18 @@ fun ContactListScreen(state: ContactsUiState, viewModel: ContactsViewModel) {
                                 modifier = Modifier.fillMaxSize(),
                                 contentPadding = PaddingValues(bottom = if (selectionMode) 132.dp else 120.dp),
                             ) {
-                                state.sections.forEach { section ->
+                                displaySections.forEach { section ->
                                     stickyHeader(key = "header-${section.key}") {
-                                        SectionHeader(section.key, section.contacts.size)
+                                        SectionHeader(section.key, sectionTotals[section.key] ?: section.contacts.size)
                                     }
                                     itemsIndexed(
                                         items = section.contacts,
                                         key = { _, contact -> "contact-${contact.id}" },
                                     ) { index, contact ->
                                         val first = index == 0
-                                        val last = index == section.contacts.size - 1
+                                        // 被增量窗口截断的分组不显示圆角收尾，展开后自然衔接
+                                        val sectionRenderedAll = section.contacts.size == (sectionTotals[section.key] ?: section.contacts.size)
+                                        val last = index == section.contacts.size - 1 && sectionRenderedAll
                                         val shape = RoundedCornerShape(
                                             topStart = if (first) 20.dp else 4.dp,
                                             topEnd = if (first) 20.dp else 4.dp,
@@ -374,14 +392,27 @@ fun ContactListScreen(state: ContactsUiState, viewModel: ContactsViewModel) {
                                         )
                                     }
                                 }
+                                if (state.hasMore) {
+                                    item(key = "load-more") {
+                                        LoadMoreFooter(
+                                            renderLimit = state.renderLimit,
+                                            onVisible = viewModel::loadMore,
+                                        )
+                                    }
+                                }
                             }
                             // 搜索时结果通常很少，隐藏索引条避免右侧出现大量灰字母
                             if (state.query.isBlank()) {
                                 AlphabetIndexBar(
-                                    headerIndex = headerIndex,
+                                    availableKeys = availableKeys,
                                     onSelect = { key ->
-                                        headerIndex[key]?.let { target ->
+                                        val target = headerIndex[key]
+                                        if (target != null) {
                                             scope.launch { listState.scrollToItem(target) }
+                                        } else {
+                                            // 目标分组还没进入增量窗口：先扩大窗口，再由 LaunchedEffect 滚动定位
+                                            pendingScrollKey = key
+                                            viewModel.expandToSection(key)
                                         }
                                     },
                                     modifier = Modifier.align(Alignment.CenterEnd),
@@ -1139,6 +1170,31 @@ private fun RowScope.BatchAction(
 }
 
 @Composable
+private fun LoadMoreFooter(
+    renderLimit: Int,
+    onVisible: () -> Unit,
+) {
+    val palette = LocalContactsPalette.current
+    // 每次窗口扩大后如果底部仍在视野内会再次触发，直到填满屏幕或没有更多联系人
+    LaunchedEffect(renderLimit) { onVisible() }
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = 16.dp),
+        horizontalArrangement = Arrangement.Center,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        CircularProgressIndicator(
+            modifier = Modifier.size(16.dp),
+            color = palette.accent,
+            strokeWidth = 2.dp,
+        )
+        Spacer(Modifier.width(8.dp))
+        Text("正在加载更多联系人…", style = MaterialTheme.typography.bodySmall, color = palette.muted)
+    }
+}
+
+@Composable
 private fun LoadingSkeleton() {
     val palette = LocalContactsPalette.current
     val transition = rememberInfiniteTransition(label = "shimmer")
@@ -1218,7 +1274,7 @@ private fun LoadingSkeleton() {
 
 @Composable
 private fun AlphabetIndexBar(
-    headerIndex: Map<String, Int>,
+    availableKeys: Set<String>,
     onSelect: (String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -1237,7 +1293,7 @@ private fun AlphabetIndexBar(
                 .align(Alignment.CenterEnd)
                 .padding(end = 2.dp)
                 .width(26.dp)
-                .pointerInput(headerIndex) {
+                .pointerInput(availableKeys) {
                     fun rawKeyAt(y: Float): String {
                         val itemHeight = size.height / letters.size.toFloat()
                         val index = (y / itemHeight).toInt().coerceIn(0, letters.size - 1)
@@ -1246,13 +1302,13 @@ private fun AlphabetIndexBar(
                     // 落在没有联系人的字母上时吸附到后面最近的有联系人分组，后面没有则取前面最近的
                     fun keyAt(y: Float): String {
                         val raw = rawKeyAt(y)
-                        if (headerIndex.containsKey(raw)) return raw
+                        if (availableKeys.contains(raw)) return raw
                         val from = letters.indexOf(raw)
                         for (i in from + 1 until letters.size) {
-                            if (headerIndex.containsKey(letters[i])) return letters[i]
+                            if (availableKeys.contains(letters[i])) return letters[i]
                         }
                         for (i in from - 1 downTo 0) {
-                            if (headerIndex.containsKey(letters[i])) return letters[i]
+                            if (availableKeys.contains(letters[i])) return letters[i]
                         }
                         return raw
                     }
@@ -1281,7 +1337,7 @@ private fun AlphabetIndexBar(
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             letters.forEach { letter ->
-                val available = headerIndex.containsKey(letter)
+                val available = availableKeys.contains(letter)
                 val isActive = activeKey == letter
                 Box(
                     modifier = Modifier
