@@ -32,4 +32,5 @@ dependencies {
     implementation(libs.zenkit.common)
 
     testImplementation(kotlin("test-junit"))
+    testImplementation(libs.kotlinx.coroutines.test)
 }
