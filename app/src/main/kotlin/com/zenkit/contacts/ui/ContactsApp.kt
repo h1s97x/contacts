@@ -232,30 +232,42 @@ fun ContactsApp(viewModel: ContactsViewModel) {
                         val transform = when {
                             // 打开编辑页：自底部上滑（弹层感）
                             targetState == AppRoute.EDITOR -> {
-                                (slideInVertically(
-                                    animationSpec = spring(dampingRatio = 0.86f, stiffness = Spring.StiffnessMediumLow),
-                                ) { full -> full } + fadeIn(tween(160))) togetherWith
+                                (
+                                    slideInVertically(
+                                        animationSpec = spring(dampingRatio = 0.86f, stiffness = Spring.StiffnessMediumLow),
+                                    ) { full -> full } + fadeIn(tween(160))
+                                    ) togetherWith
                                     fadeOut(tween(220))
                             }
                             // 关闭编辑页：向下滑出，露出详情 / 列表
                             initialState == AppRoute.EDITOR -> {
                                 fadeIn(tween(220)) togetherWith
-                                    (slideOutVertically(tween(260, easing = FastOutSlowInEasing)) { full -> full } +
-                                        fadeOut(tween(220)))
+                                    (
+                                        slideOutVertically(tween(260, easing = FastOutSlowInEasing)) { full -> full } +
+                                            fadeOut(tween(220))
+                                        )
                             }
                             // 进入详情：自右侧推入
                             targetState == AppRoute.DETAIL -> {
-                                (slideInHorizontally(tween(300, easing = FastOutSlowInEasing)) { full -> full } +
-                                    fadeIn(tween(160))) togetherWith
-                                    (slideOutHorizontally(tween(300, easing = FastOutSlowInEasing)) { full -> -full / 4 } +
-                                        fadeOut(tween(300)))
+                                (
+                                    slideInHorizontally(tween(300, easing = FastOutSlowInEasing)) { full -> full } +
+                                        fadeIn(tween(160))
+                                    ) togetherWith
+                                    (
+                                        slideOutHorizontally(tween(300, easing = FastOutSlowInEasing)) { full -> -full / 4 } +
+                                            fadeOut(tween(300))
+                                        )
                             }
                             // 关闭详情：详情向右滑出
                             initialState == AppRoute.DETAIL -> {
-                                (slideInHorizontally(tween(300, easing = FastOutSlowInEasing)) { full -> -full / 4 } +
-                                    fadeIn(tween(300))) togetherWith
-                                    (slideOutHorizontally(tween(300, easing = FastOutSlowInEasing)) { full -> full } +
-                                        fadeOut(tween(220)))
+                                (
+                                    slideInHorizontally(tween(300, easing = FastOutSlowInEasing)) { full -> -full / 4 } +
+                                        fadeIn(tween(300))
+                                    ) togetherWith
+                                    (
+                                        slideOutHorizontally(tween(300, easing = FastOutSlowInEasing)) { full -> full } +
+                                            fadeOut(tween(220))
+                                        )
                             }
                             else -> fadeIn(tween(200)) togetherWith fadeOut(tween(160))
                         }

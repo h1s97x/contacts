@@ -160,6 +160,7 @@ data class ContactsUiState(
     val businessCardGroup: ContactGroup get() = SmartGroups.businessCards(visibleContacts)
     val accountGroups: List<ContactGroup> get() = SmartGroups.byAccount(visibleContacts)
     val duplicateGroups: List<DuplicateGroup> get() = DuplicateFinder.find(visibleContacts)
+
     /** 通讯录中出现过的账号 / 本机 / SIM 标签（供「要显示的联系人」选择）。 */
     val accountOptions: List<String>
         get() = allContacts.mapNotNull { it.accountLabel }.distinct().sorted()

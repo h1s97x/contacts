@@ -84,7 +84,7 @@ object ContactDates {
     fun birthdaySummary(date: ContactDate, today: LocalDate): String {
         val parts = ArrayList<String>()
         parts += format(date)
-        age(date, today)?.let { parts += "${it} 岁" }
+        age(date, today)?.let { parts += "$it 岁" }
         parts += relativeLabel(date, today)
         return parts.joinToString(" · ")
     }

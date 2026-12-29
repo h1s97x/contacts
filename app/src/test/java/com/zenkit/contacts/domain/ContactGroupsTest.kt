@@ -47,7 +47,8 @@ class ContactGroupsTest {
     fun byCityGroupsContactsWithCity() {
         val groups = SmartGroups.byCity(contacts)
         assertEquals(setOf("深圳", "杭州"), groups.map { it.title }.toSet())
-        assertEquals(2, groups.first { it.title == "深圳" }.count)    }
+        assertEquals(2, groups.first { it.title == "深圳" }.count)
+    }
 
     @Test
     fun businessCardsIncludeCompanyCityOrTitle() {

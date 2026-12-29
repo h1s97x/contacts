@@ -54,6 +54,7 @@ import com.zenkit.contacts.domain.format.PhoneFormatter
 import com.zenkit.contacts.domain.model.CallDirection
 import com.zenkit.contacts.domain.model.CallLogEntry
 import com.zenkit.contacts.domain.model.ContactSummary
+import com.zenkit.contacts.permissions.ContactsPermissions
 import com.zenkit.contacts.ui.CallFilter
 import com.zenkit.contacts.ui.CallPermissionState
 import com.zenkit.contacts.ui.ContactIntents
@@ -66,7 +67,6 @@ import com.zenkit.contacts.ui.components.pressScale
 import com.zenkit.contacts.ui.components.rememberContactsHaptics
 import com.zenkit.contacts.ui.theme.ContactsShapes
 import com.zenkit.contacts.ui.theme.LocalContactsPalette
-import com.zenkit.contacts.permissions.ContactsPermissions
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter

@@ -2,7 +2,6 @@ package com.zenkit.contacts.domain.validation
 
 import com.zenkit.contacts.domain.format.PhoneFormatter
 import com.zenkit.contacts.domain.model.ContactDraft
-import com.zenkit.contacts.domain.model.ContactPhone
 
 data class ContactValidation(
     val nameError: String? = null,
