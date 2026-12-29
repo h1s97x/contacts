@@ -129,9 +129,9 @@ object VCard {
             }
             val current = card ?: continue
             if (name == "END" && rawValue.trim().equals("VCARD", ignoreCase = true)) {
+                card = null
                 if (result.size >= MAX_IMPORT_CARDS) break
                 current.build()?.let { result += it }
-                card = null
                 continue
             }
             val value = decodeValue(rawValue, params)
@@ -191,8 +191,8 @@ object VCard {
                 }
             }
         }
-        // 容错：缺少 END:VCARD 的残缺名片也尝试收下
-        card?.build()?.let { result += it }
+        // 容错：缺少 END:VCARD 的残缺名片也尝试收下（仍遵守导入张数上限）
+        if (result.size < MAX_IMPORT_CARDS) card?.build()?.let { result += it }
         return result
     }
 

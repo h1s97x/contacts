@@ -187,4 +187,18 @@ class VCardTest {
             "\r\nEND:VCARD\r\n".toByteArray(Charsets.US_ASCII)
         assertEquals("张三", VCard.parse(VCard.decode(gbk)).single().name)
     }
+
+    @Test
+    fun parseStopsAtImportCardLimit() {
+        val sb = StringBuilder()
+        for (i in 1..5001) {
+            sb.append("BEGIN:VCARD\r\nVERSION:3.0\r\nFN:联系人$i\r\nEND:VCARD\r\n")
+        }
+        // 末尾再塞一张缺少 END:VCARD 的残缺名片，仍不能突破上限
+        sb.append("BEGIN:VCARD\r\nVERSION:3.0\r\nFN:残缺\r\n")
+        val drafts = VCard.parse(sb.toString())
+        assertEquals(5000, drafts.size)
+        assertEquals("联系人1", drafts.first().name)
+        assertEquals("联系人5000", drafts.last().name)
+    }
 }
