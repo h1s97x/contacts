@@ -1373,6 +1373,64 @@ class ContactsViewModelTest {
         vm.loadMore()
         assertEquals(before, vm.state.value.renderLimit)
     }
+
+    @Test
+    fun deletingContactClearsVipAndLocalEmergencyMedicalData() = runVm {
+        loadWith(Contact(id = 1, name = "张三"), Contact(id = 2, name = "李四"))
+        vm.addVip(1)
+        vm.addVip(2)
+        vm.openContact(1)
+        advanceUntilIdle()
+        vm.saveEmergency(1, EmergencyInfo("王女士", "母亲", "13800000000"))
+        vm.saveMedical(1, MedicalInfo(bloodType = "A 型"))
+        assertEquals("王女士", vm.state.value.detail!!.emergency.name)
+
+        vm.requestDelete()
+        vm.confirmDialog()
+        advanceUntilIdle()
+        assertEquals(setOf(2L), vm.state.value.vipIds)
+        assertEquals("2", env.strings["vip_contact_ids"])
+        assertEquals("", env.strings["emergency_1"])
+        assertEquals("", env.strings["medical_1"])
+
+        // 重建后 VIP 仍只剩 2，已删除联系人的本地资料不再残留
+        val restored = ContactsViewModel(repo, env, dispatcher)
+        assertEquals(setOf(2L), restored.state.value.vipIds)
+    }
+
+    @Test
+    fun batchDeleteAllSuccessClearsVipAndLocalData() = runVm {
+        loadWith(Contact(id = 1, name = "张三"), Contact(id = 2, name = "李四"), Contact(id = 3, name = "王五"))
+        vm.addVip(1)
+        vm.addVip(3)
+        vm.openContact(1)
+        advanceUntilIdle()
+        vm.saveMedical(1, MedicalInfo(bloodType = "B 型"))
+        vm.closeDetail()
+        vm.onRowLongPress(1)
+        vm.toggleSelection(3)
+        vm.requestBatchDelete()
+        vm.confirmDialog()
+        advanceUntilIdle()
+        assertTrue(vm.state.value.vipIds.isEmpty())
+        assertEquals("", env.strings["vip_contact_ids"])
+        assertEquals("", env.strings["medical_1"])
+        assertEquals("", env.strings["emergency_3"])
+    }
+
+    @Test
+    fun batchDeletePartialFailureKeepsLocalDataOfFailedContact() = runVm {
+        loadWith(Contact(id = 1, name = "张三"), Contact(id = 2, name = "李四"))
+        repo.failDeleteIds = setOf(2L)
+        vm.addVip(2)
+        vm.onRowLongPress(1)
+        vm.toggleSelection(2)
+        vm.requestBatchDelete()
+        vm.confirmDialog()
+        advanceUntilIdle()
+        // 部分失败时无法确定成功集合，保守保留 VIP 与本地资料
+        assertEquals(setOf(2L), vm.state.value.vipIds)
+    }
 }
 
 private class FakeContactsEnvironment : ContactsEnvironment {

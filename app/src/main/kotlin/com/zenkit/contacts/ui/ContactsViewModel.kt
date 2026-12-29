@@ -580,6 +580,7 @@ class ContactsViewModel(
             val result = io { repository.deleteContact(contact.id) }
             result.onSuccess {
                 detailJob?.cancel()
+                clearLocalDataForDeleted(listOf(contact.id))
                 _state.update { it.copy(screen = ContactsScreen.LIST, detail = null, editor = null) }
                 _events.tryEmit(ContactsEvent.Message("已删除联系人"))
                 loadSummaries(showLoading = false)
@@ -660,6 +661,7 @@ class ContactsViewModel(
             }
             outcome.onSuccess { result ->
                 val idSet = ids.toSet()
+                if (result.allSucceeded) clearLocalDataForDeleted(idSet)
                 _state.update { st ->
                     val remaining = if (result.allSucceeded) {
                         st.allContacts.filterNot { it.id in idSet }
@@ -689,7 +691,13 @@ class ContactsViewModel(
         var succeeded = 0
         var failure: String? = null
         for (id in ids) {
-            val result = runCatching { write(id) }
+            val result = try {
+                Result.success(write(id))
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Result.failure(e)
+            }
             val error = result.exceptionOrNull()
             if (error == null) {
                 succeeded += 1
@@ -698,6 +706,22 @@ class ContactsViewModel(
             }
         }
         return BatchOutcome(action = action, total = ids.size, succeeded = succeeded, failure = failure)
+    }
+
+    /** 联系人被系统删除后清理仅绑定该联系人的本机数据（VIP、紧急联系人、医疗信息），避免 ID 复用时串号。 */
+    private fun clearLocalDataForDeleted(ids: Collection<Long>) {
+        val removed = ids.toSet()
+        if (removed.isEmpty()) return
+        val currentVip = _state.value.vipIds
+        val nextVip = currentVip - removed
+        if (nextVip.size != currentVip.size) {
+            environment.putStringPref(KEY_VIP_IDS, nextVip.joinToString(","))
+            _state.update { it.copy(vipIds = nextVip) }
+        }
+        removed.forEach { id ->
+            environment.putStringPref("${KEY_EMERGENCY_PREFIX}$id", "")
+            environment.putStringPref("${KEY_MEDICAL_PREFIX}$id", "")
+        }
     }
 
     // ---------- vCard 导入 / 导出 ----------
