@@ -4,6 +4,13 @@ All notable changes to ZenKit Contacts will be documented in this file.
 
 The format is based on Keep a Changelog.
 
+## [0.0.1] - 2026-12-29
+
+### 变更
+
+- 套件统一发布：版本号统一为 `0.0.1`（`VERSION_NAME=0.0.1`，`VERSION_CODE=1`），与 ZenKit 其余 App 对齐。
+- 包名 / `applicationId` 未改动，功能与代码逻辑无变更。
+
 ## [0.2.0] — 2026-12-28
 
 视觉与动效升级（ColorOS 17 风格）+ 多选批量操作；功能范围以 0.1.0 为界，不新增大功能；图标与 `zenkit-common` 未改动。
