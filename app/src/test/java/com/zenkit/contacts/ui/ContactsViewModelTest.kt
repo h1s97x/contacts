@@ -1431,6 +1431,18 @@ class ContactsViewModelTest {
         // 部分失败时无法确定成功集合，保守保留 VIP 与本地资料
         assertEquals(setOf(2L), vm.state.value.vipIds)
     }
+
+    @Test
+    fun ownerCardIsLoadedOnlyOnceAcrossResumesAndPermissionResults() = runVm {
+        repo.ownerCard = MyCard(name = "机主", phone = "10086")
+        loadWith(Contact(id = 1, name = "张三"))
+        vm.onResume()
+        vm.onPermissionResult()
+        advanceUntilIdle()
+        assertEquals(1, repo.ownerCardCalls)
+        assertEquals("机主", vm.state.value.myCard.name)
+        assertEquals("10086", vm.state.value.myCard.phone)
+    }
 }
 
 private class FakeContactsEnvironment : ContactsEnvironment {
@@ -1512,6 +1524,7 @@ private class FakeContactsRepository : ContactsRepository {
     val starredCalls = ArrayList<Pair<Long, Boolean>>()
     val summaryOverrides = HashMap<Long, ContactSummary>()
     var ownerCard: MyCard? = null
+    var ownerCardCalls = 0
     var simContacts: List<ContactSummary> = emptyList()
     var simError: Throwable? = null
     var simCalls = 0
@@ -1538,7 +1551,10 @@ private class FakeContactsRepository : ContactsRepository {
         }
     }
 
-    override fun loadOwnerCard(): MyCard? = ownerCard
+    override fun loadOwnerCard(): MyCard? {
+        ownerCardCalls += 1
+        return ownerCard
+    }
 
     override fun loadSimContacts(): List<ContactSummary> {
         simCalls += 1

@@ -111,6 +111,29 @@ class QrCodeTest {
     }
 
     @Test
+    fun versionBoundariesCoverMaxVersionAndNullBeyondCapacity() {
+        val v9 = assertNotNull(QrCodeEncoder.encodeText("A".repeat(230)))
+        assertEquals(9, v9.version)
+        // 版本 10 起长度字段变为 16 位：231 字节需要版本 10
+        val v10 = assertNotNull(QrCodeEncoder.encodeText("A".repeat(231)))
+        assertEquals(10, v10.version)
+        assertEquals(57, v10.size)
+        val v10Max = assertNotNull(QrCodeEncoder.encodeText("A".repeat(271)))
+        assertEquals(10, v10Max.version)
+        val v11 = assertNotNull(QrCodeEncoder.encodeText("A".repeat(272)))
+        assertEquals(11, v11.version)
+
+        // 版本 15 为支持的最大版本（约 520 字节），再大回退为 null
+        val v15 = assertNotNull(QrCodeEncoder.encodeText("A".repeat(520)))
+        assertEquals(15, v15.version)
+        assertEquals(77, v15.size)
+        assertFinder(v15, 0, 0)
+        assertFinder(v15, v15.size - 7, 0)
+        assertFinder(v15, 0, v15.size - 7)
+        assertNull(QrCodeEncoder.encodeText("A".repeat(521)))
+    }
+
+    @Test
     fun matrixNeverReportsOutOfBoundsModulesInsideGrid() {
         val matrix = assertNotNull(QrCodeEncoder.encodeText("MECARD:N:张三;TEL:13800138000;;"))
         var dark = 0

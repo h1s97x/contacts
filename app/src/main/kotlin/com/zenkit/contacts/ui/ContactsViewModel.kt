@@ -962,10 +962,11 @@ class ContactsViewModel(
     // ---------- 我的名片 ----------
 
     private fun loadOwnerCard() {
-        if (!environment.hasReadPermission()) return
+        // 先置位再发起，避免 onResume 与 onPermissionResult 同时触发重复读取；无权限时等待授权后再读
+        if (ownerCardLoaded || !environment.hasReadPermission()) return
+        ownerCardLoaded = true
         viewModelScope.launch {
             val profile = io { repository.loadOwnerCard() }.getOrNull()
-            ownerCardLoaded = true
             if (profile != null) {
                 _state.update { st ->
                     val local = st.myCard
