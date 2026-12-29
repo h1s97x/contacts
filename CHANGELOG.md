@@ -1,8 +1,30 @@
 # Changelog
 
-All notable changes to ZenKit Contacts will be documented in this file.
+All notable changes to Contacts will be documented in this file.
 
 The format is based on Keep a Changelog.
+
+## [Unreleased]
+
+### Added
+
+- 搜索支持全拼、首字母与全拼混输、从姓名任意字起始匹配；新增 `domain/index/PinyinTable`（GB2312 一级字库 3755 字无声调音节区间表）与常见多音字姓氏 / 人名异读（曾、单、解、长、乐、仇、区、查、沈等），零网络与第三方依赖。
+- vCard 读写核心 `domain/vcard/VCard`：写出 vCard 3.0（FN / N / ORG / TITLE / TEL / EMAIL / ADR / BDAY / X-ANNIVERSARY / NOTE，CRLF 行尾）；解析兼容 2.1 / 3.0 / 4.0（折行、Quoted-Printable 含 GBK 等字符集、转义、组名前缀、大小写不敏感、日期多格式、非法 UTF-8 回退 GBK、去 UTF-8 BOM），跳过空名片或无效名片，清洗后单次导入上限 5000 张、单文件上限 16 MB。
+- 分享联系人：详情页分享按钮生成单张 vCard 交给系统分享面板，优先 `text/x-vcard`，无接收方时退回纯文本。
+- 导入 / 导出：列表页「更多」菜单新增「导入 vCard」（系统文件选择器选文档，批量写入系统通讯录并汇总成功 / 失败条数）与「导出全部联系人」（系统保存对话框选位置写出 `.vcf`）。
+- 头像编辑：详情页点按头像从系统文件选择器选图（`GetContent`），按最长边 720px 缩放压缩为 JPEG（质量 85）写入系统通讯录 `Photo` 资料行；已有头像时可选择更换或移除；写入 / 移除后通过本地版本号绕过图片缓存刷新列表与详情。
+- 大通讯录增量渲染：`ContactIndex.window` 跨分组截取前 N 位，列表状态新增 `renderLimit`（每页 80）、`displaySections` 与 `hasMore`，滚到底部自动加载下一页，筛选变化时重置窗口；字母索引条按完整分组判定可用性，点按未渲染分组时自动扩展窗口并滚动到位。
+- `ui/ContactsEnvironment` 抽象：封装运行时权限、SharedPreferences 与文档读写，便于 ViewModel 单测注入内存实现。
+- 新增单测：`PinyinTest` 12 条、`ContactSearchTest` 12 条、`VCardTest` 14 条、`ContactIndexTest` 6 条、`ContactsViewModelTest` 36 条（内存 Fake 仓库与环境，覆盖权限、加载、搜索筛选、多选批量操作、详情、新建与编辑校验、删除、收藏、vCard 导入导出、头像与增量渲染）。
+
+### Changed
+
+- 列表页按增量窗口渲染，底部新增「正在加载更多联系人…」页脚；索引条可用字母基于完整分组判定。
+- 编辑联系人与新建写入策略说明：保留群组、关系等其他资料行；头像仅在本应用更换 / 移除时改写。
+
+### Tests
+
+- 引入 `kotlinx-coroutines-test` 1.11.0 测试依赖；`:app:testDebugUnitTest` 131 条单测全部通过（11 个测试文件，0 失败 / 0 跳过），`:app:assembleDebug` 通过。
 
 ## [0.0.1] - 2026-12-29
 
