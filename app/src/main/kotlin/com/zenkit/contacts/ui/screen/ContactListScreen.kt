@@ -1,8 +1,6 @@
 package com.zenkit.contacts.ui.screen
 
 import androidx.activity.compose.BackHandler
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
@@ -102,7 +100,6 @@ import com.zenkit.contacts.domain.index.ContactIndex
 import com.zenkit.contacts.domain.model.ContactSummary
 import com.zenkit.contacts.ui.ContactsUiState
 import com.zenkit.contacts.ui.ContactsViewModel
-import com.zenkit.contacts.ui.PermissionUiState
 import com.zenkit.contacts.ui.components.AppIcon
 import com.zenkit.contacts.ui.components.AppIconKind
 import com.zenkit.contacts.ui.components.ContactAvatar
@@ -127,11 +124,6 @@ fun ContactListScreen(state: ContactsUiState, viewModel: ContactsViewModel) {
     var searching by rememberSaveable { mutableStateOf(false) }
     val listState = rememberLazyListState()
     val selectionMode = state.selectionMode
-    val importLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.OpenDocument(),
-    ) { uri ->
-        if (uri != null) viewModel.importVCard(uri.toString())
-    }
 
     val closeSearch: () -> Unit = {
         searching = false
@@ -139,8 +131,8 @@ fun ContactListScreen(state: ContactsUiState, viewModel: ContactsViewModel) {
         keyboard?.hide()
     }
 
-    BackHandler(enabled = selectionMode) { viewModel.clearSelection() }
     BackHandler(enabled = !selectionMode && searching) { closeSearch() }
+    BackHandler(enabled = selectionMode) { viewModel.clearSelection() }
 
     val collapsed by remember {
         derivedStateOf {
@@ -200,22 +192,26 @@ fun ContactListScreen(state: ContactsUiState, viewModel: ContactsViewModel) {
                     when (mode) {
                         ListHeaderMode.TITLE -> TitleHeader(
                             totalCount = state.totalCount,
-                            starredCount = state.starredCount,
                             collapsed = collapsed,
-                            actionsEnabled = !state.vcardBusy,
                             onSearch = {
                                 haptics.tick()
                                 searching = true
                             },
-                            onImport = {
+                            onEdit = {
                                 haptics.tick()
-                                runCatching {
-                                    importLauncher.launch(arrayOf("text/x-vcard", "text/vcard", "text/plain", "*/*"))
-                                }.onFailure { viewModel.notify("未找到可用的文件管理器") }
+                                viewModel.enterSelectingMode()
                             },
-                            onExport = {
+                            onManage = {
                                 haptics.tick()
-                                viewModel.exportAll()
+                                viewModel.selectTab(com.zenkit.contacts.ui.MainTab.MANAGE)
+                            },
+                            onSettings = {
+                                haptics.tick()
+                                viewModel.openSubPage(com.zenkit.contacts.ui.SubPage.MANAGE_DISPLAY)
+                            },
+                            onAbout = {
+                                haptics.tick()
+                                viewModel.openSubPage(com.zenkit.contacts.ui.SubPage.MANAGE_ABOUT)
                             },
                         )
 
@@ -232,34 +228,6 @@ fun ContactListScreen(state: ContactsUiState, viewModel: ContactsViewModel) {
                             enabled = !state.batchBusy,
                             onClose = viewModel::clearSelection,
                             onToggleAll = viewModel::toggleSelectAll,
-                        )
-                    }
-                }
-
-                AnimatedVisibility(
-                    visible = !selectionMode,
-                    enter = fadeIn(tween(180)) + expandVertically(tween(220)),
-                    exit = fadeOut(tween(110)) + shrinkVertically(tween(180)),
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(top = 12.dp, bottom = 2.dp),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        FilterPill(
-                            label = "全部",
-                            count = state.totalCount,
-                            selected = !state.starredOnly,
-                            icon = null,
-                            onClick = { viewModel.onStarredFilterChange(false) },
-                        )
-                        FilterPill(
-                            label = "收藏",
-                            count = state.starredCount,
-                            selected = state.starredOnly,
-                            icon = AppIconKind.StarFilled,
-                            onClick = { viewModel.onStarredFilterChange(true) },
                         )
                     }
                 }
@@ -287,6 +255,7 @@ fun ContactListScreen(state: ContactsUiState, viewModel: ContactsViewModel) {
                 else -> ListContentState.LIST
             }
 
+            val showEntries = !selectionMode && state.query.isBlank()
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -302,169 +271,133 @@ fun ContactListScreen(state: ContactsUiState, viewModel: ContactsViewModel) {
                 ) { target ->
                     Box(Modifier.fillMaxSize()) {
                         when (target) {
-                        ListContentState.LOADING -> LoadingSkeleton()
+                            ListContentState.LOADING -> LoadingSkeleton()
 
-                        ListContentState.ERROR -> ListCenteredState {
-                            StateBadge(AppIconKind.Person)
-                            Spacer(Modifier.height(16.dp))
-                            Text("读取联系人失败", style = MaterialTheme.typography.titleMedium, color = palette.text)
-                            Spacer(Modifier.height(6.dp))
-                            Text(
-                                state.error ?: "请稍后重试",
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = palette.muted,
-                                textAlign = TextAlign.Center,
-                            )
-                            Spacer(Modifier.height(20.dp))
-                            PillButton(label = "重试", primary = true, icon = AppIconKind.Check, onClick = viewModel::retryLoad)
-                        }
-
-                        ListContentState.EMPTY -> ListCenteredState {
-                            StateBadge(AppIconKind.Person)
-                            Spacer(Modifier.height(16.dp))
-                            Text("还没有联系人", style = MaterialTheme.typography.titleMedium, color = palette.text)
-                            Spacer(Modifier.height(6.dp))
-                            Text(
-                                "点击右下角 + 新建第一位联系人，\n联系人会保存在本机系统通讯录中。",
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = palette.muted,
-                                textAlign = TextAlign.Center,
-                            )
-                        }
-
-                        ListContentState.NO_RESULT -> ListCenteredState {
-                            StateBadge(AppIconKind.Search)
-                            Spacer(Modifier.height(16.dp))
-                            Text("没有找到匹配的联系人", style = MaterialTheme.typography.titleMedium, color = palette.text)
-                            Spacer(Modifier.height(6.dp))
-                            Text(
-                                if (state.starredOnly) "还没有收藏的联系人，可在联系人详情页点击星标收藏。" else "试试其他关键词：姓名、拼音首字母或号码片段。",
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = palette.muted,
-                                textAlign = TextAlign.Center,
-                            )
-                            Spacer(Modifier.height(20.dp))
-                            PillButton(label = "清除筛选", primary = false, icon = AppIconKind.Close, onClick = viewModel::clearFilters)
-                        }
-
-                        ListContentState.LIST -> {
-                            LazyColumn(
-                                state = listState,
-                                modifier = Modifier.fillMaxSize(),
-                                contentPadding = PaddingValues(bottom = if (selectionMode) 132.dp else 120.dp),
-                            ) {
-                                displaySections.forEach { section ->
-                                    stickyHeader(key = "header-${section.key}") {
-                                        SectionHeader(section.key, sectionTotals[section.key] ?: section.contacts.size)
-                                    }
-                                    itemsIndexed(
-                                        items = section.contacts,
-                                        key = { _, contact -> "contact-${contact.id}" },
-                                    ) { index, contact ->
-                                        val first = index == 0
-                                        // 被增量窗口截断的分组不显示圆角收尾，展开后自然衔接
-                                        val sectionRenderedAll = section.contacts.size == (sectionTotals[section.key] ?: section.contacts.size)
-                                        val last = index == section.contacts.size - 1 && sectionRenderedAll
-                                        val shape = RoundedCornerShape(
-                                            topStart = if (first) 20.dp else 4.dp,
-                                            topEnd = if (first) 20.dp else 4.dp,
-                                            bottomStart = if (last) 20.dp else 4.dp,
-                                            bottomEnd = if (last) 20.dp else 4.dp,
-                                        )
-                                        val animateIn = animatedIds.add(contact.id)
-                                        ContactRow(
-                                            contact = contact,
-                                            photoVersion = state.photoVersions[contact.id] ?: 0L,
-                                            shape = shape,
-                                            selectionMode = selectionMode,
-                                            selected = contact.id in state.selection,
-                                            animateIn = animateIn,
-                                            appearDelay = minOf(index, 8) * 26,
-                                            onClick = {
-                                                haptics.tick()
-                                                viewModel.onRowClick(contact.id)
-                                            },
-                                            onLongClick = {
-                                                if (!selectionMode) {
-                                                    haptics.longPress()
-                                                    viewModel.onRowLongPress(contact.id)
-                                                }
-                                            },
-                                        )
-                                    }
-                                }
-                                if (state.hasMore) {
-                                    item(key = "load-more") {
-                                        LoadMoreFooter(
-                                            renderLimit = state.renderLimit,
-                                            onVisible = viewModel::loadMore,
-                                        )
-                                    }
-                                }
+                            ListContentState.ERROR -> ListCenteredState {
+                                StateBadge(AppIconKind.Person)
+                                Spacer(Modifier.height(16.dp))
+                                Text("读取联系人失败", style = MaterialTheme.typography.titleMedium, color = palette.text)
+                                Spacer(Modifier.height(6.dp))
+                                Text(
+                                    state.error ?: "请稍后重试",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = palette.muted,
+                                    textAlign = TextAlign.Center,
+                                )
+                                Spacer(Modifier.height(20.dp))
+                                PillButton(label = "重试", primary = true, icon = AppIconKind.Check, onClick = viewModel::retryLoad)
                             }
-                            // 搜索时结果通常很少，隐藏索引条避免右侧出现大量灰字母
-                            if (state.query.isBlank()) {
-                                AlphabetIndexBar(
-                                    availableKeys = availableKeys,
-                                    onSelect = { key ->
-                                        val target = headerIndex[key]
-                                        if (target != null) {
-                                            scope.launch { listState.scrollToItem(target) }
-                                        } else {
-                                            // 目标分组还没进入增量窗口：先扩大窗口，再由 LaunchedEffect 滚动定位
-                                            pendingScrollKey = key
-                                            viewModel.expandToSection(key)
-                                        }
-                                    },
-                                    modifier = Modifier.align(Alignment.CenterEnd),
+
+                            ListContentState.EMPTY -> ListCenteredState {
+                                StateBadge(AppIconKind.Person)
+                                Spacer(Modifier.height(16.dp))
+                                Text("还没有联系人", style = MaterialTheme.typography.titleMedium, color = palette.text)
+                                Spacer(Modifier.height(6.dp))
+                                Text(
+                                    "点击右下角 + 新建第一位联系人，\n联系人会保存在本机系统通讯录中。",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = palette.muted,
+                                    textAlign = TextAlign.Center,
                                 )
                             }
-                        }
+
+                            ListContentState.NO_RESULT -> ListCenteredState {
+                                StateBadge(AppIconKind.Search)
+                                Spacer(Modifier.height(16.dp))
+                                Text("没有找到匹配的联系人", style = MaterialTheme.typography.titleMedium, color = palette.text)
+                                Spacer(Modifier.height(6.dp))
+                                Text(
+                                    "试试其他关键词：姓名、拼音首字母或号码片段。",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = palette.muted,
+                                    textAlign = TextAlign.Center,
+                                )
+                                Spacer(Modifier.height(20.dp))
+                                PillButton(label = "清除筛选", primary = false, icon = AppIconKind.Close, onClick = viewModel::clearFilters)
+                            }
+
+                            ListContentState.LIST -> {
+                                LazyColumn(
+                                    state = listState,
+                                    modifier = Modifier.fillMaxSize(),
+                                    contentPadding = PaddingValues(bottom = if (selectionMode) 132.dp else 150.dp),
+                                ) {
+                                    if (showEntries) {
+                                        item(key = "entries") {
+                                            HomeEntries(
+                                                onMyCard = viewModel::openMyCard,
+                                                onGroups = viewModel::openGroups,
+                                            )
+                                        }
+                                    }
+                                    displaySections.forEach { section ->
+                                        stickyHeader(key = "header-${section.key}") {
+                                            SectionHeader(section.key, sectionTotals[section.key] ?: section.contacts.size)
+                                        }
+                                        itemsIndexed(
+                                            items = section.contacts,
+                                            key = { _, contact -> "contact-${contact.id}" },
+                                        ) { index, contact ->
+                                            val first = index == 0
+                                            val sectionRenderedAll = section.contacts.size == (sectionTotals[section.key] ?: section.contacts.size)
+                                            val last = index == section.contacts.size - 1 && sectionRenderedAll
+                                            val shape = RoundedCornerShape(
+                                                topStart = if (first) 20.dp else 4.dp,
+                                                topEnd = if (first) 20.dp else 4.dp,
+                                                bottomStart = if (last) 20.dp else 4.dp,
+                                                bottomEnd = if (last) 20.dp else 4.dp,
+                                            )
+                                            val animateIn = animatedIds.add(contact.id)
+                                            ContactRow(
+                                                contact = contact,
+                                                photoVersion = state.photoVersions[contact.id] ?: 0L,
+                                                showAvatar = state.showAvatars,
+                                                shape = shape,
+                                                selectionMode = selectionMode,
+                                                selected = contact.id in state.selection,
+                                                animateIn = animateIn,
+                                                appearDelay = minOf(index, 8) * 26,
+                                                onClick = {
+                                                    haptics.tick()
+                                                    viewModel.onRowClick(contact.id)
+                                                },
+                                                onLongClick = {
+                                                    if (!selectionMode) {
+                                                        haptics.longPress()
+                                                        viewModel.onRowLongPress(contact.id)
+                                                    }
+                                                },
+                                            )
+                                        }
+                                    }
+                                    if (state.hasMore) {
+                                        item(key = "load-more") {
+                                            LoadMoreFooter(
+                                                renderLimit = state.renderLimit,
+                                                onVisible = viewModel::loadMore,
+                                            )
+                                        }
+                                    }
+                                }
+                                if (state.query.isBlank()) {
+                                    AlphabetIndexBar(
+                                        availableKeys = availableKeys,
+                                        onSelect = { key ->
+                                            val target = headerIndex[key]
+                                            if (target != null) {
+                                                scope.launch { listState.scrollToItem(target) }
+                                            } else {
+                                                pendingScrollKey = key
+                                                viewModel.expandToSection(key)
+                                            }
+                                        },
+                                        modifier = Modifier.align(Alignment.CenterEnd),
+                                    )
+                                }
+                            }
                         }
                     }
                 }
-            }
-        }
-
-        // 新建按钮：多选时收起
-        AnimatedVisibility(
-            visible = state.permission == PermissionUiState.GRANTED && !selectionMode,
-            enter = scaleIn(spring(dampingRatio = 0.6f, stiffness = Spring.StiffnessMediumLow), initialScale = 0.6f) + fadeIn(tween(150)),
-            exit = scaleOut(tween(160), targetScale = 0.7f) + fadeOut(tween(110)),
-            modifier = Modifier
-                .align(Alignment.BottomEnd)
-                .navigationBarsPadding()
-                .padding(20.dp),
-        ) {
-            val interaction = remember { MutableInteractionSource() }
-            Box(
-                modifier = Modifier
-                    .size(60.dp)
-                    .pressScale(interaction, pressedScale = 0.9f)
-                    .shadow(
-                        elevation = 12.dp,
-                        shape = CircleShape,
-                        ambientColor = palette.accent.copy(alpha = 0.45f),
-                        spotColor = palette.accent.copy(alpha = 0.55f),
-                    )
-                    .clip(CircleShape)
-                    .background(palette.accent)
-                    .clickable(
-                        interactionSource = interaction,
-                        indication = LocalIndication.current,
-                    ) {
-                        haptics.tick()
-                        viewModel.newContact()
-                    },
-                contentAlignment = Alignment.Center,
-            ) {
-                AppIcon(
-                    kind = AppIconKind.Plus,
-                    contentDescription = "新建联系人",
-                    modifier = Modifier.size(26.dp),
-                    tint = palette.onAccent,
-                    strokeWidth = 2.4.dp,
-                )
             }
         }
 
@@ -489,15 +422,86 @@ fun ContactListScreen(state: ContactsUiState, viewModel: ContactsViewModel) {
     }
 }
 
+/** 首页快捷入口：我的名片 / 我的群组（绿色圆形图标）。 */
+@Composable
+private fun HomeEntries(
+    onMyCard: () -> Unit,
+    onGroups: () -> Unit,
+) {
+    val palette = LocalContactsPalette.current
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(top = 10.dp, bottom = 4.dp)
+            .clip(ContactsShapes.Card)
+            .background(palette.surface)
+            .padding(vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        EntryAction(icon = AppIconKind.Person, label = "我的名片", onClick = onMyCard, modifier = Modifier.weight(1f))
+        Box(
+            modifier = Modifier
+                .width(1.dp)
+                .height(26.dp)
+                .background(palette.hairline),
+        )
+        EntryAction(icon = AppIconKind.Group, label = "我的群组", onClick = onGroups, modifier = Modifier.weight(1f))
+    }
+}
+
+@Composable
+private fun EntryAction(
+    icon: AppIconKind,
+    label: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val palette = LocalContactsPalette.current
+    val haptics = rememberContactsHaptics()
+    val interaction = remember { MutableInteractionSource() }
+    Row(
+        modifier = modifier
+            .pressScale(interaction, pressedScale = 0.96f)
+            .clickable(
+                interactionSource = interaction,
+                indication = LocalIndication.current,
+            ) {
+                haptics.tick()
+                onClick()
+            }
+            .padding(horizontal = 14.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.Center,
+    ) {
+        Box(
+            modifier = Modifier
+                .size(34.dp)
+                .clip(CircleShape)
+                .background(palette.accent),
+            contentAlignment = Alignment.Center,
+        ) {
+            AppIcon(
+                kind = icon,
+                contentDescription = null,
+                modifier = Modifier.size(18.dp),
+                tint = palette.onAccent,
+                strokeWidth = 2.dp,
+            )
+        }
+        Spacer(Modifier.width(9.dp))
+        Text(text = label, style = MaterialTheme.typography.bodyLarge, color = palette.text)
+    }
+}
+
 @Composable
 private fun TitleHeader(
     totalCount: Int,
-    starredCount: Int,
     collapsed: Boolean,
-    actionsEnabled: Boolean,
     onSearch: () -> Unit,
-    onImport: () -> Unit,
-    onExport: () -> Unit,
+    onEdit: () -> Unit,
+    onManage: () -> Unit,
+    onSettings: () -> Unit,
+    onAbout: () -> Unit,
 ) {
     val palette = LocalContactsPalette.current
     var menuOpen by remember { mutableStateOf(false) }
@@ -524,7 +528,7 @@ private fun TitleHeader(
                 color = palette.text,
             )
             Text(
-                text = "共 $totalCount 位 · 收藏 $starredCount 位",
+                text = "${totalCount}个联系人",
                 style = MaterialTheme.typography.bodySmall,
                 color = palette.muted,
                 modifier = Modifier
@@ -551,41 +555,42 @@ private fun TitleHeader(
                 containerColor = palette.surface,
                 shadowElevation = 8.dp,
             ) {
-                DropdownMenuItem(
-                    text = { Text("导入 vCard", style = MaterialTheme.typography.bodyMedium) },
-                    leadingIcon = {
-                        AppIcon(
-                            kind = AppIconKind.Import,
-                            contentDescription = null,
-                            modifier = Modifier.size(20.dp),
-                            tint = palette.onAccentSoft,
-                        )
-                    },
-                    enabled = actionsEnabled,
-                    onClick = {
-                        menuOpen = false
-                        onImport()
-                    },
-                )
-                DropdownMenuItem(
-                    text = { Text("导出全部联系人", style = MaterialTheme.typography.bodyMedium) },
-                    leadingIcon = {
-                        AppIcon(
-                            kind = AppIconKind.Export,
-                            contentDescription = null,
-                            modifier = Modifier.size(20.dp),
-                            tint = palette.onAccentSoft,
-                        )
-                    },
-                    enabled = actionsEnabled && totalCount > 0,
-                    onClick = {
-                        menuOpen = false
-                        onExport()
-                    },
-                )
+                HomeMenuItem(AppIconKind.Edit, "编辑") {
+                    menuOpen = false
+                    onEdit()
+                }
+                HomeMenuItem(AppIconKind.Settings, "联系人管理") {
+                    menuOpen = false
+                    onManage()
+                }
+                HomeMenuItem(AppIconKind.Settings, "设置") {
+                    menuOpen = false
+                    onSettings()
+                }
+                HomeMenuItem(AppIconKind.Info, "关于") {
+                    menuOpen = false
+                    onAbout()
+                }
             }
         }
     }
+}
+
+@Composable
+private fun HomeMenuItem(icon: AppIconKind, label: String, onClick: () -> Unit) {
+    val palette = LocalContactsPalette.current
+    DropdownMenuItem(
+        text = { Text(label, style = MaterialTheme.typography.bodyMedium) },
+        leadingIcon = {
+            AppIcon(
+                kind = icon,
+                contentDescription = null,
+                modifier = Modifier.size(20.dp),
+                tint = palette.onAccentSoft,
+            )
+        },
+        onClick = onClick,
+    )
 }
 
 @Composable
@@ -746,69 +751,11 @@ private fun HeaderIconButton(
 }
 
 @Composable
-private fun FilterPill(
-    label: String,
-    count: Int,
-    selected: Boolean,
-    icon: AppIconKind?,
-    onClick: () -> Unit,
-) {
-    val palette = LocalContactsPalette.current
-    val haptics = rememberContactsHaptics()
-    val interaction = remember { MutableInteractionSource() }
-    val background by androidx.compose.animation.animateColorAsState(
-        targetValue = if (selected) palette.accent else palette.surface,
-        animationSpec = tween(200),
-        label = "filterBg",
-    )
-    val contentColor by androidx.compose.animation.animateColorAsState(
-        targetValue = if (selected) palette.onAccent else palette.text,
-        animationSpec = tween(200),
-        label = "filterContent",
-    )
-    val countColor by androidx.compose.animation.animateColorAsState(
-        targetValue = if (selected) palette.onAccent.copy(alpha = 0.72f) else palette.muted,
-        animationSpec = tween(200),
-        label = "filterCount",
-    )
-    Row(
-        modifier = Modifier
-            .pressScale(interaction, pressedScale = 0.94f)
-            .clip(ContactsShapes.Pill)
-            .background(background)
-            .clickable(
-                interactionSource = interaction,
-                indication = LocalIndication.current,
-            ) {
-                haptics.tick()
-                onClick()
-            }
-            .padding(horizontal = 14.dp, vertical = 8.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        if (selected && icon != null) {
-            AppIcon(kind = icon, contentDescription = null, modifier = Modifier.size(14.dp), tint = contentColor)
-            Spacer(Modifier.width(4.dp))
-        }
-        Text(
-            text = label,
-            style = MaterialTheme.typography.labelLarge,
-            color = contentColor,
-        )
-        Spacer(Modifier.width(5.dp))
-        Text(
-            text = count.toString(),
-            style = MaterialTheme.typography.labelMedium,
-            color = countColor,
-        )
-    }
-}
-
-@Composable
 private fun SearchField(
     query: String,
     onQueryChange: (String) -> Unit,
     modifier: Modifier = Modifier,
+    placeholderText: String = "搜索姓名、拼音首字母或号码",
 ) {
     val palette = LocalContactsPalette.current
     val focusRequester = remember { FocusRequester() }
@@ -835,7 +782,7 @@ private fun SearchField(
         Box(Modifier.weight(1f)) {
             if (query.isEmpty()) {
                 Text(
-                    text = "搜索姓名、拼音首字母或号码",
+                    text = placeholderText,
                     style = MaterialTheme.typography.bodyMedium,
                     color = palette.muted,
                     maxLines = 1,
@@ -921,6 +868,7 @@ private fun SectionHeader(key: String, count: Int) {
 private fun ContactRow(
     contact: ContactSummary,
     photoVersion: Long,
+    showAvatar: Boolean,
     shape: Shape,
     selectionMode: Boolean,
     selected: Boolean,
@@ -980,8 +928,10 @@ private fun ContactRow(
                 Spacer(Modifier.width(10.dp))
             }
         }
-        ContactAvatar(name = contact.displayName, photoUri = contact.photoUri, size = 44.dp, version = photoVersion)
-        Spacer(Modifier.width(12.dp))
+        if (showAvatar) {
+            ContactAvatar(name = contact.displayName, photoUri = contact.photoUri, size = 44.dp, version = photoVersion)
+            Spacer(Modifier.width(12.dp))
+        }
         Column(Modifier.weight(1f)) {
             Text(
                 text = contact.displayName,
@@ -1177,7 +1127,6 @@ private fun LoadMoreFooter(
     onVisible: () -> Unit,
 ) {
     val palette = LocalContactsPalette.current
-    // 每次窗口扩大后如果底部仍在视野内会再次触发，直到填满屏幕或没有更多联系人
     LaunchedEffect(renderLimit) { onVisible() }
     Row(
         modifier = Modifier
@@ -1216,7 +1165,6 @@ private fun LoadingSkeleton() {
             .fillMaxSize()
             .padding(horizontal = 20.dp),
     ) {
-        // 分组头占位
         Row(
             modifier = Modifier.padding(start = 6.dp, top = 20.dp, bottom = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
@@ -1286,7 +1234,6 @@ private fun AlphabetIndexBar(
     val currentHaptics by rememberUpdatedState(haptics)
     val letters = remember { ('A'..'Z').map { it.toString() } + "#" }
     var activeKey by remember { mutableStateOf<String?>(null) }
-    // 手指离开后气泡淡出期间仍显示最后一个字母；lastActive 只写进手势回调，不在组合期改状态
     var lastActive by remember { mutableStateOf("A") }
 
     Box(modifier = modifier) {
@@ -1301,7 +1248,6 @@ private fun AlphabetIndexBar(
                         val index = (y / itemHeight).toInt().coerceIn(0, letters.size - 1)
                         return letters[index]
                     }
-                    // 落在没有联系人的字母上时吸附到后面最近的有联系人分组，后面没有则取前面最近的
                     fun keyAt(y: Float): String {
                         val raw = rawKeyAt(y)
                         if (availableKeys.contains(raw)) return raw
