@@ -20,7 +20,10 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
-        viewModel.handleExternalLink(intent?.data?.toString())
+        // 仅在首次创建时消费外部跳转，避免旋转等配置变更重建时重复打开详情覆盖当前界面
+        if (savedInstanceState == null) {
+            viewModel.handleExternalLink(intent?.data?.toString())
+        }
         setContent {
             ContactsTheme {
                 ContactsApp(viewModel)
