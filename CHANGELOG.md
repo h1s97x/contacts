@@ -8,6 +8,15 @@ The format is based on Keep a Changelog.
 
 ### Added
 
+- ColorOS 风格改版：底部悬浮胶囊三 Tab（通话 / 联系人 / 管理）、联系人页绿色「+」与通话页绿色拨号盘悬浮按钮、固定深色主题与 ColorOS 绿主色（`#1FC862`）；`ContactsIcons` 新增拨号盘、通话方向、二维码、紧急、医疗、SIM、合并、隐私、退格、群组等图标。
+- 通话页：系统 `CallLog` 通话记录（内存读取、不建副本）、大字标题、搜索与三点菜单、「全部 / 未接」筛选、未接标红、方向图标、SIM 标签与当前运营商、时间格式化与记录详情弹窗（拨号 / 发短信 / 查看联系人）；`READ_CALL_LOG` 缺权限引导（允许 / 重新授权 / 去设置）；应用内拨号盘（长按 `0` 输入 `+`、退格、清空、号码分组）。
+- 联系人首页：我的名片、我的群组入口；我的名片首次读取系统机主资料并可本地编辑保存；我的群组含 VIP 联系人（增 / 减）、公司 / 城市 / 名片夹智能分组与账号分组。
+- 联系人管理页：显示联系人头像、仅显示有号码的联系人、要显示的联系人（按账号开关）、联系人默认保存位置、导入 / 导出联系人、SIM 卡联系人（尽力读取）、合并重复联系人（同名同号、二次确认、`AggregationExceptions`）、个人信息保护政策 / 收集清单、关于电话本。
+- 联系人详情改版：二维码（纯 Kotlin 本地生成联系人 vCard 二维码，超长回退姓名与首选号码）与分享、编辑、更多（收藏 / 取消收藏 / 删除）、大字号码与「最近」通话角标、可编辑紧急联系人与医疗信息（仅存本机）。
+- 与「电话」应用联动：拨号统一走 `ACTION_DIAL`，优先显式打开 `com.zenkit.phone`，未安装时提示并回退系统默认拨号器；注册 intent-filter 支持 `content://com.android.contacts/contacts/lookup/...`、`content://com.android.contacts/contacts/<id>` 与 `zenkitcontact://contact/...`，`MainActivity` 处理冷启动与 `onNewIntent`，找不到联系人回退首页并提示。
+- 数据与状态层：`CallLogSource` / `AndroidCallLogSource`、`CallLogModels`、`CallLogFormatter`、`ContactGroups`（`SmartGroups` / `DuplicateFinder`）、`LocalModels`（`MyCard` / `EmergencyInfo` / `MedicalInfo`）、`ExternalContactLink`、`ContactIntents`；`ContactsUiState` / `ContactsViewModel` 新增通话、拨号盘、分组、管理设置、SIM、合并、紧急 / 医疗与外部链接处理。
+- 纯 Kotlin 二维码生成器 `domain/qr/QrCode`：字节模式 UTF-8、纠错等级 L、版本 1–15，无第三方依赖与网络。
+- 新增单测：`QrCodeTest` 6 条、`CallLogFormatterTest` 8 条、`ContactGroupsTest` 6 条、`ExternalContactLinkTest` 7 条；`ContactsViewModelTest` 扩充至 51 条（偏好 Fake、FakeCallLogSource、通话权限 / 加载 / 筛选 / 重试、拨号盘、切换 Tab、最近号码、号码定位、我的名片、VIP、显示设置、合并、SIM、紧急与医疗、外部跳转）。
 - 搜索支持全拼、首字母与全拼混输、从姓名任意字起始匹配；新增 `domain/index/PinyinTable`（GB2312 一级字库 3755 字无声调音节区间表）与常见多音字姓氏 / 人名异读（曾、单、解、长、乐、仇、区、查、沈等），零网络与第三方依赖。
 - vCard 读写核心 `domain/vcard/VCard`：写出 vCard 3.0（FN / N / ORG / TITLE / TEL / EMAIL / ADR / BDAY / X-ANNIVERSARY / NOTE，CRLF 行尾）；解析兼容 2.1 / 3.0 / 4.0（折行、Quoted-Printable 含 GBK 等字符集、转义、组名前缀、大小写不敏感、日期多格式、非法 UTF-8 回退 GBK、去 UTF-8 BOM），跳过空名片或无效名片，清洗后单次导入上限 5000 张、单文件上限 16 MB。
 - 分享联系人：详情页分享按钮生成单张 vCard 交给系统分享面板，优先 `text/x-vcard`，无接收方时退回纯文本。
@@ -19,12 +28,16 @@ The format is based on Keep a Changelog.
 
 ### Changed
 
+- 主题固定为深色（不再跟随系统浅色）：冷启动窗口底色、窗口主题与 `ContactsTheme` 默认值同步改为深色，避免首帧白闪。
+- 联系人首页头部改为大字标题 + 副标题，右上角保留搜索与三点菜单（编辑、联系人管理、设置、关于）；列表页与详情页按 ColorOS 风格重排（卡片、胶囊按钮、圆形图标按钮）。
+- 拨号与短信仍通过系统跳转：所有拨号入口改为 `ACTION_DIAL` 并优先跳本机「电话」应用；不申请 `CALL_PHONE`。
+- 应用私有 SharedPreferences 除权限引导状态外，新增本机设置、我的名片、VIP 联系人、紧急联系人与医疗信息（仍不联网、不建私有通讯录 / 通话记录数据库）。
 - 列表页按增量窗口渲染，底部新增「正在加载更多联系人…」页脚；索引条可用字母基于完整分组判定。
 - 编辑联系人与新建写入策略说明：保留群组、关系等其他资料行；头像仅在本应用更换 / 移除时改写。
 
 ### Tests
 
-- 引入 `kotlinx-coroutines-test` 1.11.0 测试依赖；`:app:testDebugUnitTest` 131 条单测全部通过（11 个测试文件，0 失败 / 0 跳过），`:app:assembleDebug` 通过。
+- 引入 `kotlinx-coroutines-test` 1.11.0 测试依赖；`:app:testDebugUnitTest` 173 条单测全部通过（15 个测试文件，0 失败 / 0 跳过），`:app:assembleDebug` 通过。
 
 ## [0.0.1] - 2026-12-29
 

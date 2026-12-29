@@ -96,14 +96,27 @@
 - [ ] 标题随滚动收起、空通讯录（0 位联系人）状态、部分失败（部分成功）的批量结果提示
 - [ ] 真机 / ColorOS 实机验收（触感与弹簧手感、拨号 / 短信跳转、大字体 / 横屏、可同步账户删除）
 
+## P8 — v0.0.1 ColorOS 风格改版与「电话」联动（本轮）
+
+- [x] 固定深色主题与 ColorOS 绿主色、冷启动深色窗口、图标扩充（`511714c`）
+- [x] 纯 Kotlin 二维码生成器与 `QrCodeTest` 6 条（`8938197`）
+- [x] 数据层：`CallLogSource` / `AndroidCallLogSource`、`ContactGroups`、`LocalModels`、`ExternalContactLink`、`ContactIntents`（`ACTION_DIAL`，优先 `com.zenkit.phone`）、`ContactsRepository` 机主资料 / SIM / 合并 / lookup（`492efe1`）
+- [x] 状态与 ViewModel：三 Tab 子页面、通话权限与加载筛选、拨号盘、我的名片、VIP、显示设置、默认保存位置、SIM、合并确认、紧急与医疗、外部链接消费（`7eb913e`）
+- [x] 界面：底部悬浮胶囊导航、绿色 FAB、通话页、首页改造、我的名片、我的群组、联系人管理与 7 个子页、详情页改版（二维码 / 更多菜单 / 紧急 / 医疗）、`MainActivity` 处理 `onNewIntent`（`03e1af4`）
+- [x] Manifest：`READ_CALL_LOG`、`singleTop`、lookup / 自定义 scheme intent-filter（`492efe1`）
+- [x] 单测：`ContactsViewModelTest` 扩充至 51 条，全仓 173 条全部通过（`1bb144f`）
+- [x] `:app:testDebugUnitTest :app:assembleDebug` 通过，APK 约 10.9 MB
+- [ ] 真机 / 模拟器验收（本轮未开模拟器）：通话权限与真实 CallLog、拨号跳转与回退、外部链接跳转、二维码扫码、SIM / 机主资料 / 合并 / 账号分组、固定深色视觉与拨号盘软键盘避让
+
 ## 后续版本候选
 
 - [x] 全拼搜索与多音字（`PinyinTable` + `Pinyin` 异读，零网络依赖；`86fba42`）
 - [x] 联系人转发（分享单张 vCard）、vCard 导入导出（`6abca8d` + `32bd910`）
 - [x] 联系人头像编辑（更换 / 移除，详情页点按头像；`84847c7`）
 - [x] 大通讯录分页 / 增量加载（每页 80 位，索引条跳转自动扩展；`e5f68a0`）
-- [x] ViewModel 单测（内存 Fake 仓库与环境，36 条；`d4bf699` 起，后续补至 131 条总计）
-- [ ] 联系人分组（需系统 Group API 与账号依赖，待真机验证系统通讯录账号场景）
-- [ ] 合并联系人（需跨 RawContact 聚合策略与系统聚合 / 合并 API，待真机验证）
+- [x] ViewModel 单测（内存 Fake 仓库与环境，51 条；`d4bf699` 起，后续补至 173 条总计）
+- [x] 智能分组与 VIP 分组（只读聚合 + 本地 VIP；`03e1af4`）
+- [x] 合并联系人（同名同号分组经 `AggregationExceptions` 合并，待真机验证系统实际行为；`492efe1` + `03e1af4`）
+- [ ] 系统自定义群组写入（需系统 Group API 与账号依赖，待真机验证系统通讯录账号场景）
 - [ ] Compose UI 测试（需模拟器或仪器测试环境，本轮不开 AVD）
-- [ ] 英文资源与深色模式细节走查（需完整翻译校对与多语言切换测试，且真机走查未做）
+- [ ] 英文资源与界面走查（需完整翻译校对与多语言切换测试，且真机走查未做）
