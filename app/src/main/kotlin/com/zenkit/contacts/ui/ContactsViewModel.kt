@@ -6,10 +6,14 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
+import com.zenkit.contacts.data.AndroidCallLogSource
 import com.zenkit.contacts.data.ContactWriteException
 import com.zenkit.contacts.data.ContactsRepository
 import com.zenkit.contacts.domain.format.ContactDisplay
+import com.zenkit.contacts.domain.format.PhoneFormatter
 import com.zenkit.contacts.domain.index.ContactIndex
+import com.zenkit.contacts.domain.link.ExternalContactLink
+import com.zenkit.contacts.domain.model.CallLogEntry
 import com.zenkit.contacts.domain.model.Contact
 import com.zenkit.contacts.domain.model.ContactAddress
 import com.zenkit.contacts.domain.model.ContactDate
@@ -17,6 +21,9 @@ import com.zenkit.contacts.domain.model.ContactDraft
 import com.zenkit.contacts.domain.model.ContactEmail
 import com.zenkit.contacts.domain.model.ContactPhone
 import com.zenkit.contacts.domain.model.ContactSummary
+import com.zenkit.contacts.domain.model.EmergencyInfo
+import com.zenkit.contacts.domain.model.MedicalInfo
+import com.zenkit.contacts.domain.model.MyCard
 import com.zenkit.contacts.domain.search.ContactSearch
 import com.zenkit.contacts.domain.validation.ContactValidator
 import com.zenkit.contacts.domain.vcard.VCard
@@ -42,10 +49,11 @@ class ContactsViewModel(
     private val repository: ContactsRepository,
     private val environment: ContactsEnvironment,
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
+    private val callLogSource: CallLogSource = NoopCallLogSource,
 ) : ViewModel() {
 
     constructor(repository: ContactsRepository, appContext: Context) :
-        this(repository, AndroidContactsEnvironment(appContext), Dispatchers.IO)
+        this(repository, AndroidContactsEnvironment(appContext), Dispatchers.IO, AndroidCallLogSource(appContext))
 
     private val _state = MutableStateFlow(ContactsUiState())
     val state: StateFlow<ContactsUiState> = _state.asStateFlow()
@@ -55,7 +63,32 @@ class ContactsViewModel(
 
     private var loadJob: Job? = null
     private var detailJob: Job? = null
+    private var callJob: Job? = null
     private var pendingExport: PendingExport? = null
+    private var pendingMergeIds: List<Long> = emptyList()
+    private var pendingExternalLink: String? = null
+    private var ownerCardLoaded = false
+
+    init {
+        val localCard = MyCard(
+            name = environment.getStringPref(KEY_MY_CARD_NAME),
+            phone = environment.getStringPref(KEY_MY_CARD_PHONE),
+            company = environment.getStringPref(KEY_MY_CARD_COMPANY),
+            email = environment.getStringPref(KEY_MY_CARD_EMAIL),
+        )
+        val hidden = environment.getStringPref(KEY_HIDDEN_ACCOUNTS)
+            .split(SEP).filter { it.isNotEmpty() }.toSet()
+        _state.update {
+            it.copy(
+                showAvatars = environment.getBooleanPref(KEY_SHOW_AVATARS, true),
+                onlyWithPhone = environment.getBooleanPref(KEY_ONLY_WITH_PHONE, false),
+                defaultSaveLocation = environment.getStringPref(KEY_SAVE_LOCATION, "本机").ifBlank { "本机" },
+                myCard = localCard,
+                vipIds = parseIds(environment.getStringPref(KEY_VIP_IDS)),
+                hiddenAccounts = hidden,
+            )
+        }
+    }
 
     /** 每次回到前台调用：同步权限状态并按需刷新列表/详情。 */
     fun onResume() {
@@ -65,16 +98,19 @@ class ContactsViewModel(
             if (loadJob?.isActive != true) {
                 loadSummaries(showLoading = !wasGranted)
             }
+            if (!ownerCardLoaded) loadOwnerCard()
             val current = _state.value
             if (current.screen == ContactsScreen.DETAIL) {
                 current.detail?.let { refreshDetail(it.contactId, showLoading = false) }
             }
+            if (pendingExternalLink != null) consumePendingExternalLink()
         } else {
             val requested = environment.wasPermissionRequested()
             _state.update {
                 it.copy(permission = if (requested) PermissionUiState.DENIED else PermissionUiState.ONBOARDING)
             }
         }
+        syncCallPermission(loadDataIfGranted = true)
     }
 
     fun requestPermission() {
@@ -88,6 +124,8 @@ class ContactsViewModel(
             val wasGranted = _state.value.permission == PermissionUiState.GRANTED
             _state.update { it.copy(permission = PermissionUiState.GRANTED) }
             if (!wasGranted) loadSummaries(showLoading = true)
+            if (!ownerCardLoaded) loadOwnerCard()
+            if (pendingExternalLink != null) consumePendingExternalLink()
         } else {
             _state.update { it.copy(permission = PermissionUiState.DENIED) }
         }
@@ -151,7 +189,10 @@ class ContactsViewModel(
 
     fun clearSelection() {
         if (_state.value.batchBusy) return
-        _state.update { if (it.selection.isEmpty()) it else it.copy(selection = emptySet()) }
+        _state.update {
+            if (it.selection.isEmpty() && !it.selecting) it
+            else it.copy(selection = emptySet(), selecting = false)
+        }
     }
 
     fun toggleSelectAll() {
@@ -225,11 +266,25 @@ class ContactsViewModel(
     // ---------- 详情 ----------
 
     fun openContact(id: Long) {
-        _state.update {
-            it.copy(screen = ContactsScreen.DETAIL, detail = DetailUiState(contactId = id, loading = true))
+        _state.update { st ->
+            st.copy(
+                screen = ContactsScreen.DETAIL,
+                subPage = SubPage.NONE,
+                selecting = false,
+                selection = emptySet(),
+                detail = detailStateFor(st, id),
+            )
         }
         refreshDetail(id, showLoading = true)
     }
+
+    private fun detailStateFor(state: ContactsUiState, id: Long): DetailUiState = DetailUiState(
+        contactId = id,
+        loading = true,
+        emergency = loadEmergency(id),
+        medical = loadMedical(id),
+        recentNumber = recentNumberFor(null, state.callLog),
+    )
 
     fun closeDetail() {
         detailJob?.cancel()
@@ -252,7 +307,14 @@ class ContactsViewModel(
                     if (contact == null) {
                         st.copy(detail = d.copy(loading = false, contact = null, error = "联系人不存在或已被删除"))
                     } else {
-                        st.copy(detail = d.copy(loading = false, contact = contact, error = null))
+                        st.copy(
+                            detail = d.copy(
+                                loading = false,
+                                contact = contact,
+                                error = null,
+                                recentNumber = recentNumberFor(contact, st.callLog),
+                            ),
+                        )
                     }
                 }
                 if (contact == null) loadSummaries(showLoading = false)
@@ -265,6 +327,16 @@ class ContactsViewModel(
                 }
             }
         }
+    }
+
+    private fun recentNumberFor(contact: Contact?, calls: List<CallLogEntry>): String? {
+        if (contact == null || calls.isEmpty()) return null
+        val keys = contact.phones
+            .map { PhoneFormatter.canonicalKey(it.number) }
+            .filter { it.isNotEmpty() }
+            .toSet()
+        if (keys.isEmpty()) return null
+        return calls.firstOrNull { PhoneFormatter.canonicalKey(it.number) in keys }?.number
     }
 
     // ---------- 新建 / 编辑 ----------
@@ -455,6 +527,7 @@ class ContactsViewModel(
             ConfirmAction.STAR_SELECTED -> batchStar(true)
             ConfirmAction.UNSTAR_SELECTED -> batchStar(false)
             ConfirmAction.DELETE_SELECTED -> batchDelete()
+            ConfirmAction.MERGE_DUPLICATES -> mergePending()
         }
     }
 
@@ -778,16 +851,425 @@ class ContactsViewModel(
 
     // ---------- 工具 ----------
 
+    private fun mergePending() {
+        val ids = pendingMergeIds
+        pendingMergeIds = emptyList()
+        if (ids.size < 2) {
+            _state.update { it.copy(confirm = null) }
+            return
+        }
+        _state.update { it.copy(confirm = null, mergeBusy = true) }
+        viewModelScope.launch {
+            val result = io { repository.mergeContacts(listOf(ids)) }
+            result.onSuccess {
+                _state.update { it.copy(mergeBusy = false) }
+                _events.tryEmit(ContactsEvent.Message("已合并 ${ids.size} 位联系人"))
+                loadSummaries(showLoading = false)
+            }.onFailure { e ->
+                _state.update { it.copy(mergeBusy = false) }
+                _events.tryEmit(ContactsEvent.Message(errorMessage(e, "合并失败，请稍后重试")))
+            }
+        }
+    }
+
+    // ---------- 底部 Tab / 子页面 ----------
+
+    fun selectTab(tab: MainTab) {
+        if (_state.value.batchBusy) return
+        _state.update {
+            it.copy(
+                tab = tab,
+                subPage = SubPage.NONE,
+                selecting = false,
+                selection = emptySet(),
+                dialPadOpen = false,
+                groupTitle = null,
+                groupMemberIds = emptyList(),
+                groupIsVip = false,
+                screen = if (it.screen == ContactsScreen.EDITOR) it.screen else ContactsScreen.LIST,
+            )
+        }
+        if (tab == MainTab.CALLS) syncCallPermission(loadDataIfGranted = true)
+    }
+
+    fun openSubPage(page: SubPage) {
+        _state.update {
+            it.copy(
+                subPage = page,
+                selecting = false,
+                selection = emptySet(),
+                dialPadOpen = false,
+                groupTitle = if (page == SubPage.GROUP_MEMBERS) it.groupTitle else null,
+            )
+        }
+        if (page == SubPage.MANAGE_SIM && !_state.value.simLoaded) loadSimContacts()
+    }
+
+    fun closeSubPage() {
+        _state.update {
+            it.copy(
+                subPage = SubPage.NONE,
+                groupTitle = null,
+                groupMemberIds = emptyList(),
+                groupIsVip = false,
+            )
+        }
+    }
+
+    fun openMyCard() {
+        openSubPage(SubPage.MY_CARD)
+    }
+
+    fun openGroups() {
+        openSubPage(SubPage.GROUPS)
+    }
+
+    // ---------- 首页菜单与多选 ----------
+
+    fun enterSelectingMode() {
+        if (_state.value.batchBusy) return
+        _state.update { it.copy(selecting = true, selection = emptySet(), tab = MainTab.CONTACTS, subPage = SubPage.NONE) }
+    }
+
+    // ---------- 我的名片 ----------
+
+    private fun loadOwnerCard() {
+        if (!environment.hasReadPermission()) return
+        viewModelScope.launch {
+            val profile = io { repository.loadOwnerCard() }.getOrNull()
+            ownerCardLoaded = true
+            if (profile != null) {
+                _state.update { st ->
+                    val local = st.myCard
+                    val merged = if (local.isEmpty) profile else MyCard(
+                        name = local.name.ifBlank { profile.name },
+                        phone = local.phone.ifBlank { profile.phone },
+                        company = local.company.ifBlank { profile.company },
+                        email = local.email.ifBlank { profile.email },
+                        photoUri = local.photoUri ?: profile.photoUri,
+                    )
+                    st.copy(myCard = merged)
+                }
+            }
+        }
+    }
+
+    fun saveMyCard(card: MyCard) {
+        val clean = MyCard(
+            name = card.name.trim(),
+            phone = card.phone.trim(),
+            company = card.company.trim(),
+            email = card.email.trim(),
+            photoUri = card.photoUri,
+        )
+        environment.putStringPref(KEY_MY_CARD_NAME, clean.name)
+        environment.putStringPref(KEY_MY_CARD_PHONE, clean.phone)
+        environment.putStringPref(KEY_MY_CARD_COMPANY, clean.company)
+        environment.putStringPref(KEY_MY_CARD_EMAIL, clean.email)
+        _state.update { it.copy(myCard = clean) }
+        _events.tryEmit(ContactsEvent.Message("已保存我的名片"))
+    }
+
+    // ---------- 我的群组 ----------
+
+    fun openGroup(title: String, memberIds: List<Long>, isVip: Boolean = false) {
+        _state.update {
+            it.copy(
+                subPage = SubPage.GROUP_MEMBERS,
+                groupTitle = title,
+                groupMemberIds = memberIds,
+                groupIsVip = isVip,
+            )
+        }
+    }
+
+    fun addVip(id: Long) {
+        if (id in _state.value.vipIds) return
+        val next = _state.value.vipIds + id
+        environment.putStringPref(KEY_VIP_IDS, next.joinToString(SEP))
+        _state.update { st ->
+            st.copy(
+                vipIds = next,
+                groupMemberIds = if (st.subPage == SubPage.GROUP_MEMBERS && st.groupIsVip) st.groupMemberIds + id else st.groupMemberIds,
+            )
+        }
+    }
+
+    fun removeVip(id: Long) {
+        val next = _state.value.vipIds - id
+        environment.putStringPref(KEY_VIP_IDS, next.joinToString(SEP))
+        _state.update { st ->
+            st.copy(
+                vipIds = next,
+                groupMemberIds = if (st.groupIsVip) st.groupMemberIds - id else st.groupMemberIds,
+            )
+        }
+    }
+
+    // ---------- 设置 ----------
+
+    fun setShowAvatars(value: Boolean) {
+        environment.putBooleanPref(KEY_SHOW_AVATARS, value)
+        _state.update { it.copy(showAvatars = value) }
+    }
+
+    fun setOnlyWithPhone(value: Boolean) {
+        environment.putBooleanPref(KEY_ONLY_WITH_PHONE, value)
+        _state.update { st ->
+            st.copy(onlyWithPhone = value).withFilter(query = st.query, starredOnly = st.starredOnly)
+        }
+    }
+
+    fun setDefaultSaveLocation(value: String) {
+        environment.putStringPref(KEY_SAVE_LOCATION, value)
+        _state.update { it.copy(defaultSaveLocation = value) }
+    }
+
+    fun setAccountVisible(account: String, visible: Boolean) {
+        val next = if (visible) _state.value.hiddenAccounts - account else _state.value.hiddenAccounts + account
+        environment.putStringPref(KEY_HIDDEN_ACCOUNTS, next.joinToString(SEP))
+        _state.update { st ->
+            st.copy(hiddenAccounts = next).withFilter(query = st.query, starredOnly = st.starredOnly)
+        }
+    }
+
+    // ---------- 通话记录 ----------
+
+    private fun syncCallPermission(loadDataIfGranted: Boolean) {
+        val perm = when {
+            callLogSource.hasReadPermission() -> CallPermissionState.GRANTED
+            callLogSource.wasPermissionRequested() -> CallPermissionState.DENIED
+            else -> CallPermissionState.NEED_REQUEST
+        }
+        _state.update { it.copy(callPermission = perm) }
+        if (perm == CallPermissionState.GRANTED && loadDataIfGranted) {
+            loadCallLog(showLoading = !_state.value.callLogLoaded)
+        }
+    }
+
+    private fun loadCallLog(showLoading: Boolean) {
+        callJob?.cancel()
+        if (!callLogSource.hasReadPermission()) return
+        if (showLoading) _state.update { it.copy(callLoading = true, callError = null) }
+        callJob = viewModelScope.launch {
+            val result = io { callLogSource.loadCalls() to callLogSource.networkOperatorName() }
+            result.onSuccess { (calls, operator) ->
+                _state.update { st ->
+                    st.copy(
+                        callLog = calls,
+                        callLogLoaded = true,
+                        callLoading = false,
+                        callError = null,
+                        operatorName = operator ?: st.operatorName,
+                        detail = st.detail?.let { d ->
+                            d.copy(recentNumber = recentNumberFor(d.contact, calls))
+                        },
+                    )
+                }
+            }.onFailure {
+                _state.update {
+                    it.copy(
+                        callLoading = false,
+                        callLogLoaded = true,
+                        callError = "读取通话记录失败，请稍后重试",
+                    )
+                }
+            }
+        }
+    }
+
+    fun requestCallLogPermission() {
+        _events.tryEmit(ContactsEvent.RequestCallLogPermission)
+    }
+
+    fun onCallPermissionResult() {
+        callLogSource.markPermissionRequested()
+        syncCallPermission(loadDataIfGranted = true)
+    }
+
+    fun retryCallLog() {
+        if (callLogSource.hasReadPermission()) {
+            loadCallLog(showLoading = true)
+        } else {
+            syncCallPermission(loadDataIfGranted = true)
+        }
+    }
+
+    fun onCallFilterChange(filter: CallFilter) {
+        _state.update { it.copy(callFilter = filter) }
+    }
+
+    fun onCallQueryChange(query: String) {
+        _state.update { it.copy(callQuery = query) }
+    }
+
+    fun openDialPad() {
+        _state.update { it.copy(dialPadOpen = true) }
+    }
+
+    fun closeDialPad() {
+        _state.update { it.copy(dialPadOpen = false) }
+    }
+
+    fun dialPadAppend(text: String) {
+        _state.update { st ->
+            if (st.dialPadInput.length >= 24) st else st.copy(dialPadInput = st.dialPadInput + text)
+        }
+    }
+
+    fun dialPadBackspace() {
+        _state.update { st ->
+            st.copy(dialPadInput = st.dialPadInput.dropLast(1))
+        }
+    }
+
+    fun dialPadClear() {
+        _state.update { it.copy(dialPadInput = "") }
+    }
+
+    /** 拨号盘 / 通话记录拨号后收起拨号盘（实际跳转由界面通过 ACTION_DIAL 完成）。 */
+    fun finishDial() {
+        _state.update { it.copy(dialPadOpen = false, dialPadInput = "") }
+    }
+
+    // ---------- SIM 联系人 / 合并重复 / 紧急与医疗信息 ----------
+
+    private fun loadSimContacts() {
+        _state.update { it.copy(simLoading = true, simLoaded = false) }
+        viewModelScope.launch {
+            val result = io { repository.loadSimContacts() }
+            result.onSuccess { list ->
+                _state.update { it.copy(simContacts = list, simLoading = false, simLoaded = true) }
+            }.onFailure {
+                _state.update { it.copy(simContacts = emptyList(), simLoading = false, simLoaded = true) }
+            }
+        }
+    }
+
+    fun refreshSimContacts() {
+        loadSimContacts()
+    }
+
+    fun requestMerge(groupDisplayName: String, ids: List<Long>) {
+        if (ids.size < 2 || _state.value.mergeBusy) return
+        pendingMergeIds = ids
+        _state.update {
+            it.copy(
+                confirm = ConfirmDialogState(
+                    action = ConfirmAction.MERGE_DUPLICATES,
+                    title = "合并重复联系人？",
+                    message = "将把「$groupDisplayName」的 ${ids.size} 位同名同号联系人合并为一位，合并后可在系统通讯录中查看完整资料。",
+                    confirmLabel = "合并",
+                ),
+            )
+        }
+    }
+
+    fun saveEmergency(contactId: Long, info: EmergencyInfo) {
+        val clean = EmergencyInfo(info.name.trim(), info.relation.trim(), info.phone.trim())
+        environment.putStringPref("${KEY_EMERGENCY_PREFIX}$contactId", encodeFields(clean.name, clean.relation, clean.phone))
+        _state.update { st ->
+            st.copy(
+                detail = st.detail?.let { d -> if (d.contactId == contactId) d.copy(emergency = clean) else d },
+            )
+        }
+        _events.tryEmit(ContactsEvent.Message("已保存紧急联系人"))
+    }
+
+    fun saveMedical(contactId: Long, info: MedicalInfo) {
+        val clean = MedicalInfo(
+            bloodType = info.bloodType.trim(),
+            allergies = info.allergies.trim(),
+            conditions = info.conditions.trim(),
+            medications = info.medications.trim(),
+            note = info.note.trim(),
+        )
+        environment.putStringPref(
+            "${KEY_MEDICAL_PREFIX}$contactId",
+            encodeFields(clean.bloodType, clean.allergies, clean.conditions, clean.medications, clean.note),
+        )
+        _state.update { st ->
+            st.copy(
+                detail = st.detail?.let { d -> if (d.contactId == contactId) d.copy(medical = clean) else d },
+            )
+        }
+        _events.tryEmit(ContactsEvent.Message("已保存医疗信息"))
+    }
+
+    private fun loadEmergency(contactId: Long): EmergencyInfo {
+        val raw = environment.getStringPref("${KEY_EMERGENCY_PREFIX}$contactId")
+        if (raw.isEmpty()) return EmergencyInfo()
+        val parts = decodeFields(raw, 3)
+        return EmergencyInfo(parts[0], parts[1], parts[2])
+    }
+
+    private fun loadMedical(contactId: Long): MedicalInfo {
+        val raw = environment.getStringPref("${KEY_MEDICAL_PREFIX}$contactId")
+        if (raw.isEmpty()) return MedicalInfo()
+        val parts = decodeFields(raw, 5)
+        return MedicalInfo(parts[0], parts[1], parts[2], parts[3], parts[4])
+    }
+
+    // ---------- 外部应用跳转（电话 → 联系人详情） ----------
+
+    fun handleExternalLink(uri: String?) {
+        if (uri.isNullOrBlank()) return
+        pendingExternalLink = uri
+        if (!environment.hasReadPermission()) return
+        consumePendingExternalLink()
+    }
+
+    private fun consumePendingExternalLink() {
+        val raw = pendingExternalLink ?: return
+        val link = ExternalContactLink.parse(raw)
+        if (link == null) {
+            pendingExternalLink = null
+            return
+        }
+        viewModelScope.launch {
+            val found = io {
+                val id = when (link) {
+                    is ExternalContactLink.ById -> link.id
+                    is ExternalContactLink.ByLookup ->
+                        repository.findContactIdByLookup(link.lookupKey) ?: link.fallbackId
+                }
+                if (id != null) repository.loadContact(id)?.id else null
+            }.getOrNull()
+            pendingExternalLink = null
+            if (found != null) {
+                _state.update {
+                    it.copy(
+                        tab = MainTab.CONTACTS,
+                        subPage = SubPage.NONE,
+                        selecting = false,
+                        selection = emptySet(),
+                        dialPadOpen = false,
+                    )
+                }
+                openContact(found)
+            } else {
+                _state.update { it.copy(tab = MainTab.CONTACTS, subPage = SubPage.NONE, screen = ContactsScreen.LIST) }
+                _events.tryEmit(ContactsEvent.Message("未找到对应的联系人"))
+            }
+        }
+    }
+
+    // ---------- 工具 ----------
+
     private fun ContactsUiState.withContacts(list: List<ContactSummary>): ContactsUiState {
-        val filtered = ContactSearch.filter(list, query, starredOnly)
+        val visible = list.filter { contact ->
+            (contact.accountLabel == null || contact.accountLabel !in hiddenAccounts) &&
+                (!onlyWithPhone || contact.phones.isNotEmpty())
+        }
+        val filtered = ContactSearch.filter(visible, query, starredOnly)
         val nextSections = ContactIndex.buildSections(filtered)
-        val visible = nextSections.flatMapTo(HashSet()) { section -> section.contacts.map { it.id } }
+        val visibleIds = nextSections.flatMapTo(HashSet()) { section -> section.contacts.map { it.id } }
         return copy(
             allContacts = list,
             sections = nextSections,
             loading = false,
             error = null,
-            selection = SelectionOps.prune(selection, visible),
+            selection = SelectionOps.prune(selection, visibleIds),
         )
     }
 
@@ -795,7 +1277,11 @@ class ContactsViewModel(
         query: String = this.query,
         starredOnly: Boolean = this.starredOnly,
     ): ContactsUiState {
-        val filtered = ContactSearch.filter(allContacts, query, starredOnly)
+        val base = allContacts.filter { contact ->
+            (contact.accountLabel == null || contact.accountLabel !in hiddenAccounts) &&
+                (!onlyWithPhone || contact.phones.isNotEmpty())
+        }
+        val filtered = ContactSearch.filter(base, query, starredOnly)
         val nextSections = ContactIndex.buildSections(filtered)
         val visible = nextSections.flatMapTo(HashSet()) { section -> section.contacts.map { it.id } }
         return copy(
@@ -835,12 +1321,37 @@ class ContactsViewModel(
     }
 
     companion object {
+        private const val KEY_SHOW_AVATARS = "setting_show_avatars"
+        private const val KEY_ONLY_WITH_PHONE = "setting_only_with_phone"
+        private const val KEY_SAVE_LOCATION = "setting_save_location"
+        private const val KEY_HIDDEN_ACCOUNTS = "setting_hidden_accounts"
+        private const val KEY_MY_CARD_NAME = "my_card_name"
+        private const val KEY_MY_CARD_PHONE = "my_card_phone"
+        private const val KEY_MY_CARD_COMPANY = "my_card_company"
+        private const val KEY_MY_CARD_EMAIL = "my_card_email"
+        private const val KEY_VIP_IDS = "vip_contact_ids"
+        private const val KEY_EMERGENCY_PREFIX = "emergency_"
+        private const val KEY_MEDICAL_PREFIX = "medical_"
+
         fun factory(repository: ContactsRepository, appContext: Context): ViewModelProvider.Factory = viewModelFactory {
             initializer {
                 ContactsViewModel(repository, appContext.applicationContext)
             }
         }
     }
+}
+
+private const val SEP = "\u001F"
+
+private fun parseIds(raw: String): Set<Long> =
+    raw.split(',').mapNotNull { it.trim().toLongOrNull() }.toSet()
+
+private fun encodeFields(vararg fields: String): String =
+    fields.joinToString(SEP) { it.replace(SEP, " ").replace("\n", " ") }
+
+private fun decodeFields(raw: String, count: Int): List<String> {
+    val parts = raw.split(SEP)
+    return List(count) { parts.getOrElse(it) { "" } }
 }
 
 private data class ImportOutcome(val total: Int, val succeeded: Int, val failure: String?)
