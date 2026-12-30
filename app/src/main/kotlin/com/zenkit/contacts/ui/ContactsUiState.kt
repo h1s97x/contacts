@@ -259,6 +259,7 @@ data class ConfirmDialogState(
     val message: String,
     val confirmLabel: String,
     val destructive: Boolean = false,
+    val contactId: Long? = null,
 )
 
 sealed interface ContactsEvent {

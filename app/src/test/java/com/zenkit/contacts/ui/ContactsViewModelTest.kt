@@ -526,6 +526,57 @@ class ContactsViewModelTest {
         assertFalse(vm.state.value.allContacts.single().starred)
     }
 
+    @Test
+    fun listSwipeStarRequestWorksWithoutOpeningDetail() = runVm {
+        loadWith(
+            Contact(id = 1, name = "张三"),
+            Contact(id = 2, name = "李四", starred = true),
+        )
+        assertEquals(null, vm.state.value.detail)
+
+        vm.requestStarToggle(1)
+        val onDialog = vm.state.value.confirm!!
+        assertEquals(ConfirmAction.STAR_ON, onDialog.action)
+        assertEquals(1L, onDialog.contactId)
+        assertTrue(onDialog.message.contains("张三"))
+        vm.confirmDialog()
+        advanceUntilIdle()
+        assertEquals(listOf(1L to true), repo.starredCalls)
+        assertTrue(repo.contacts.getValue(1).starred)
+        assertEquals("已添加到收藏", messages().last())
+        assertNull(vm.state.value.detail)
+
+        vm.requestStarToggle(2)
+        val offDialog = vm.state.value.confirm!!
+        assertEquals(ConfirmAction.STAR_OFF, offDialog.action)
+        assertTrue(offDialog.destructive)
+        vm.cancelDialog()
+        assertNull(vm.state.value.confirm)
+        assertTrue(repo.contacts.getValue(2).starred)
+
+        vm.requestStarToggle(2)
+        vm.confirmDialog()
+        advanceUntilIdle()
+        assertFalse(repo.contacts.getValue(2).starred)
+        assertEquals("已取消收藏", messages().last())
+
+        // 不存在的 id 不弹确认
+        vm.requestStarToggle(99)
+        assertNull(vm.state.value.confirm)
+    }
+
+    @Test
+    fun listSwipeStarFailureShowsErrorAndKeepsSummary() = runVm {
+        loadWith(Contact(id = 1, name = "张三"))
+        repo.failStarIds = setOf(1L)
+        vm.requestStarToggle(1)
+        vm.confirmDialog()
+        advanceUntilIdle()
+        assertFalse(vm.state.value.allContacts.single().starred)
+        assertFalse(repo.contacts.getValue(1).starred)
+        assertEquals("收藏失败", messages().last())
+    }
+
     // ---------- 批量操作 ----------
 
     @Test

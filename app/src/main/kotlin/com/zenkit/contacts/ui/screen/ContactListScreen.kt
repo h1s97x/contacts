@@ -62,7 +62,10 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.SwipeToDismissBox
+import androidx.compose.material3.SwipeToDismissBoxValue
 import androidx.compose.material3.Text
+import androidx.compose.material3.rememberSwipeToDismissBoxState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
@@ -88,6 +91,7 @@ import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
@@ -118,6 +122,7 @@ private enum class ListContentState { LOADING, ERROR, EMPTY, NO_RESULT, LIST }
 @Composable
 fun ContactListScreen(state: ContactsUiState, viewModel: ContactsViewModel) {
     val palette = LocalContactsPalette.current
+    val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val haptics = rememberContactsHaptics()
     val keyboard = LocalSoftwareKeyboardController.current
@@ -365,6 +370,15 @@ fun ContactListScreen(state: ContactsUiState, viewModel: ContactsViewModel) {
                                                     if (!selectionMode) {
                                                         haptics.longPress()
                                                         viewModel.onRowLongPress(contact.id)
+                                                    }
+                                                },
+                                                onSwipeStar = { viewModel.requestStarToggle(contact.id) },
+                                                onSwipeDial = {
+                                                    val number = contact.primaryPhone
+                                                    if (number != null) {
+                                                        dialWithFeedback(context, number, viewModel)
+                                                    } else {
+                                                        viewModel.notify("该联系人没有电话号码")
                                                     }
                                                 },
                                             )
@@ -876,8 +890,11 @@ private fun ContactRow(
     appearDelay: Int,
     onClick: () -> Unit,
     onLongClick: () -> Unit,
+    onSwipeStar: () -> Unit,
+    onSwipeDial: () -> Unit,
 ) {
     val palette = LocalContactsPalette.current
+    val haptics = rememberContactsHaptics()
     val appear = remember(contact.id) { Animatable(if (animateIn) 0f else 1f) }
     LaunchedEffect(contact.id) {
         if (appear.value < 1f) {
@@ -885,6 +902,30 @@ private fun ContactRow(
             appear.animateTo(1f, tween(durationMillis = 280, easing = FastOutSlowInEasing))
         }
     }
+    val currentSelection by rememberUpdatedState(selectionMode)
+    val currentStar by rememberUpdatedState(onSwipeStar)
+    val currentDial by rememberUpdatedState(onSwipeDial)
+    val swipeState = rememberSwipeToDismissBoxState(
+        confirmValueChange = { value ->
+            when (value) {
+                SwipeToDismissBoxValue.StartToEnd -> {
+                    if (!currentSelection) {
+                        haptics.tick()
+                        currentDial()
+                    }
+                    false
+                }
+                SwipeToDismissBoxValue.EndToStart -> {
+                    if (!currentSelection) {
+                        haptics.tick()
+                        currentStar()
+                    }
+                    false
+                }
+                SwipeToDismissBoxValue.Settled -> true
+            }
+        },
+    )
     val interaction = remember { MutableInteractionSource() }
     val background by androidx.compose.animation.animateColorAsState(
         targetValue = if (selected) palette.accentSoft else palette.surface,
@@ -896,7 +937,8 @@ private fun ContactRow(
         animationSpec = tween(180),
         label = "rowBorder",
     )
-    Row(
+    SwipeToDismissBox(
+        state = swipeState,
         modifier = Modifier
             .fillMaxWidth()
             .padding(start = 16.dp, end = 32.dp, top = 2.dp, bottom = 2.dp)
@@ -904,61 +946,124 @@ private fun ContactRow(
                 alpha = appear.value
                 translationY = (1f - appear.value) * 14.dp.toPx()
             }
-            .height(64.dp)
-            .pressScale(interaction, pressedScale = 0.978f)
-            .clip(shape)
-            .background(background)
-            .border(1.dp, borderColor, shape)
-            .combinedClickable(
-                interactionSource = interaction,
-                indication = LocalIndication.current,
-                onClick = onClick,
-                onLongClick = onLongClick,
-            )
-            .padding(horizontal = 12.dp),
-        verticalAlignment = Alignment.CenterVertically,
+            .height(64.dp),
+        enableDismissFromStartToEnd = !selectionMode,
+        enableDismissFromEndToStart = !selectionMode,
+        gesturesEnabled = !selectionMode,
+        backgroundContent = { SwipeActionBackground(shape = shape, starred = contact.starred) },
     ) {
-        AnimatedVisibility(
-            visible = selectionMode,
-            enter = fadeIn(tween(140)) + expandHorizontally(tween(180)),
-            exit = fadeOut(tween(100)) + shrinkHorizontally(tween(160)),
+        Row(
+            modifier = Modifier
+                .fillMaxSize()
+                .pressScale(interaction, pressedScale = 0.978f)
+                .clip(shape)
+                .background(background)
+                .border(1.dp, borderColor, shape)
+                .combinedClickable(
+                    interactionSource = interaction,
+                    indication = LocalIndication.current,
+                    onClick = onClick,
+                    onLongClick = onLongClick,
+                )
+                .padding(horizontal = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
         ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                SelectionIndicator(selected = selected)
-                Spacer(Modifier.width(10.dp))
+            AnimatedVisibility(
+                visible = selectionMode,
+                enter = fadeIn(tween(140)) + expandHorizontally(tween(180)),
+                exit = fadeOut(tween(100)) + shrinkHorizontally(tween(160)),
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    SelectionIndicator(selected = selected)
+                    Spacer(Modifier.width(10.dp))
+                }
             }
-        }
-        if (showAvatar) {
-            ContactAvatar(name = contact.displayName, photoUri = contact.photoUri, size = 44.dp, version = photoVersion)
-            Spacer(Modifier.width(12.dp))
-        }
-        Column(Modifier.weight(1f)) {
-            Text(
-                text = contact.displayName,
-                style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.Medium, lineHeight = 22.sp),
-                color = palette.text,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-            val phone = contact.primaryPhone
-            val secondary = if (phone != null) PhoneFormatter.format(phone) else contact.emails.firstOrNull()
-            if (!secondary.isNullOrEmpty()) {
+            if (showAvatar) {
+                ContactAvatar(name = contact.displayName, photoUri = contact.photoUri, size = 44.dp, version = photoVersion)
+                Spacer(Modifier.width(12.dp))
+            }
+            Column(Modifier.weight(1f)) {
                 Text(
-                    text = secondary,
-                    style = MaterialTheme.typography.bodySmall.copy(fontSize = 13.sp, lineHeight = 18.sp),
-                    color = palette.muted,
+                    text = contact.displayName,
+                    style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.Medium, lineHeight = 22.sp),
+                    color = palette.text,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
+                val phone = contact.primaryPhone
+                val secondary = if (phone != null) PhoneFormatter.format(phone) else contact.emails.firstOrNull()
+                if (!secondary.isNullOrEmpty()) {
+                    Text(
+                        text = secondary,
+                        style = MaterialTheme.typography.bodySmall.copy(fontSize = 13.sp, lineHeight = 18.sp),
+                        color = palette.muted,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+            if (contact.starred) {
+                Spacer(Modifier.width(8.dp))
+                AppIcon(
+                    kind = AppIconKind.StarFilled,
+                    contentDescription = "已收藏",
+                    modifier = Modifier.size(16.dp),
+                    tint = palette.accent,
+                )
             }
         }
-        if (contact.starred) {
-            Spacer(Modifier.width(8.dp))
+    }
+}
+
+/** 列表行滑动背景：右滑露出左侧「拨号」，左滑露出右侧「收藏 / 取消收藏」。 */
+@Composable
+private fun SwipeActionBackground(shape: Shape, starred: Boolean) {
+    val palette = LocalContactsPalette.current
+    Row(
+        modifier = Modifier
+            .fillMaxSize()
+            .clip(shape),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Row(
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxSize()
+                .background(palette.accent)
+                .padding(start = 18.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
             AppIcon(
-                kind = AppIconKind.StarFilled,
-                contentDescription = "已收藏",
-                modifier = Modifier.size(16.dp),
-                tint = palette.accent,
+                kind = AppIconKind.Phone,
+                contentDescription = null,
+                modifier = Modifier.size(20.dp),
+                tint = palette.onAccent,
+                strokeWidth = 2.dp,
+            )
+            Spacer(Modifier.width(6.dp))
+            Text("拨号", style = MaterialTheme.typography.labelLarge, color = palette.onAccent)
+        }
+        Row(
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxSize()
+                .background(palette.accentSoft)
+                .padding(end = 18.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.End,
+        ) {
+            Text(
+                text = if (starred) "取消收藏" else "收藏",
+                style = MaterialTheme.typography.labelLarge,
+                color = palette.onAccentSoft,
+            )
+            Spacer(Modifier.width(6.dp))
+            AppIcon(
+                kind = if (starred) AppIconKind.StarFilled else AppIconKind.Star,
+                contentDescription = null,
+                modifier = Modifier.size(20.dp),
+                tint = palette.onAccentSoft,
+                strokeWidth = 2.dp,
             )
         }
     }

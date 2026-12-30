@@ -524,21 +524,29 @@ class ContactsViewModel(
 
     fun requestStarToggle() {
         val contact = _state.value.detail?.contact ?: return
-        val target = !contact.starred
-        val dialog = if (target) {
+        requestStarToggle(contact.id)
+    }
+
+    /** 列表滑动收藏 / 取消收藏：按联系人 id 发起二次确认，不要求详情页已打开。 */
+    fun requestStarToggle(contactId: Long) {
+        val target = _state.value.allContacts.firstOrNull { it.id == contactId } ?: return
+        val nextStarred = !target.starred
+        val dialog = if (nextStarred) {
             ConfirmDialogState(
                 action = ConfirmAction.STAR_ON,
                 title = "添加到收藏？",
-                message = "收藏后可在列表「收藏」筛选中快速找到「${contact.displayName}」。",
+                message = "收藏后可在列表「收藏」筛选中快速找到「${target.displayName}」。",
                 confirmLabel = "收藏",
+                contactId = contactId,
             )
         } else {
             ConfirmDialogState(
                 action = ConfirmAction.STAR_OFF,
                 title = "取消收藏？",
-                message = "「${contact.displayName}」将不再显示在收藏筛选中。",
+                message = "「${target.displayName}」将不再显示在收藏筛选中。",
                 confirmLabel = "取消收藏",
                 destructive = true,
+                contactId = contactId,
             )
         }
         _state.update { it.copy(confirm = dialog) }
@@ -559,8 +567,8 @@ class ContactsViewModel(
             }
             ConfirmAction.SAVE_NEW, ConfirmAction.SAVE_EDIT -> saveContact(dialog.action)
             ConfirmAction.DELETE -> deleteContact()
-            ConfirmAction.STAR_ON -> toggleStar(true)
-            ConfirmAction.STAR_OFF -> toggleStar(false)
+            ConfirmAction.STAR_ON -> toggleStar(true, dialog.contactId)
+            ConfirmAction.STAR_OFF -> toggleStar(false, dialog.contactId)
             ConfirmAction.STAR_SELECTED -> batchStar(true)
             ConfirmAction.UNSTAR_SELECTED -> batchStar(false)
             ConfirmAction.DELETE_SELECTED -> batchDelete()
@@ -629,20 +637,20 @@ class ContactsViewModel(
         }
     }
 
-    private fun toggleStar(target: Boolean) {
-        val contact = _state.value.detail?.contact ?: return
+    private fun toggleStar(target: Boolean, contactId: Long? = null) {
+        val id = contactId ?: _state.value.detail?.contact?.id ?: return
         _state.update { it.copy(confirm = null) }
         viewModelScope.launch {
-            val result = io { repository.setStarred(contact.id, target) }
+            val result = io { repository.setStarred(id, target) }
             result.onSuccess {
                 _state.update { st ->
                     val detail = st.detail
-                    val updatedDetail = if (detail != null && detail.contact?.id == contact.id) {
+                    val updatedDetail = if (detail != null && detail.contact?.id == id) {
                         detail.copy(contact = detail.contact.copy(starred = target))
                     } else {
                         detail
                     }
-                    val updatedList = st.allContacts.map { if (it.id == contact.id) it.copy(starred = target) else it }
+                    val updatedList = st.allContacts.map { if (it.id == id) it.copy(starred = target) else it }
                     st.copy(detail = updatedDetail).withContacts(updatedList)
                 }
                 _events.tryEmit(ContactsEvent.Message(if (target) "已添加到收藏" else "已取消收藏"))
