@@ -6,6 +6,7 @@ import com.zenkit.contacts.domain.model.CallDirection
 import com.zenkit.contacts.domain.model.CallLogEntry
 import com.zenkit.contacts.domain.model.Contact
 import com.zenkit.contacts.domain.model.ContactDraft
+import com.zenkit.contacts.domain.model.ContactEmail
 import com.zenkit.contacts.domain.model.ContactPhone
 import com.zenkit.contacts.domain.model.ContactSummary
 import com.zenkit.contacts.domain.model.EmergencyInfo
@@ -550,6 +551,45 @@ class ContactsViewModelTest {
     }
 
     @Test
+    fun importVCardSkipsDuplicatesWhenOptionEnabled() = runVm {
+        loadWith(
+            Contact(
+                id = 1,
+                name = "张三",
+                phones = listOf(ContactPhone("13800138000")),
+                emails = listOf(ContactEmail("a@example.com")),
+            ),
+        )
+        vm.setSkipDuplicateOnImport(true)
+        env.documents["content://dedup.vcf"] =
+            VCard.write(Contact(id = 0, name = "张三", phones = listOf(ContactPhone("+86 138-0013-8000")))) +
+            VCard.write(Contact(id = 0, name = "李四", phones = listOf(ContactPhone("13900139000")))) +
+            VCard.write(Contact(id = 0, name = "李四", phones = listOf(ContactPhone("139-0013-9000"))))
+        vm.importVCard("content://dedup.vcf")
+        advanceUntilIdle()
+        assertEquals(1, repo.createCalls)
+        assertEquals("已导入 1 位联系人，跳过 2 位重复联系人", messages().last())
+        assertEquals(listOf("张三", "李四"), repo.contacts.values.map { it.name })
+        assertEquals(2, vm.state.value.totalCount)
+
+        env.documents["content://dup-only.vcf"] = VCard.write(
+            Contact(id = 0, name = "张三", emails = listOf(ContactEmail("A@EXAMPLE.COM"))),
+        )
+        vm.importVCard("content://dup-only.vcf")
+        advanceUntilIdle()
+        assertEquals(1, repo.createCalls)
+        assertEquals("未导入新联系人，已跳过 1 位重复联系人", messages().last())
+        assertEquals(2, vm.state.value.totalCount)
+
+        vm.setSkipDuplicateOnImport(false)
+        vm.importVCard("content://dup-only.vcf")
+        advanceUntilIdle()
+        assertEquals(2, repo.createCalls)
+        assertEquals("已导入 1 位联系人", messages().last())
+        assertEquals(3, vm.state.value.totalCount)
+    }
+
+    @Test
     fun exportAllEmitsSaveRequestAndWritesVCard() = runVm {
         loadWith(
             Contact(id = 1, name = "张三", phones = listOf(ContactPhone("13800138000"))),
@@ -1038,10 +1078,14 @@ class ContactsViewModelTest {
         vm.setDefaultSaveLocation("SIM 卡")
         assertEquals("SIM 卡", vm.state.value.defaultSaveLocation)
 
+        vm.setSkipDuplicateOnImport(true)
+        assertTrue(vm.state.value.skipDuplicateOnImport)
+
         val restored = ContactsViewModel(repo, env, dispatcher).state.value
         assertFalse(restored.showAvatars)
         assertFalse(restored.onlyWithPhone)
         assertEquals("SIM 卡", restored.defaultSaveLocation)
+        assertTrue(restored.skipDuplicateOnImport)
         assertTrue(restored.hiddenAccounts.isEmpty())
     }
 

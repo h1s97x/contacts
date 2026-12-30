@@ -11,6 +11,7 @@ import com.zenkit.contacts.data.ContactWriteException
 import com.zenkit.contacts.data.ContactsRepository
 import com.zenkit.contacts.domain.format.ContactDisplay
 import com.zenkit.contacts.domain.format.PhoneFormatter
+import com.zenkit.contacts.domain.groups.DuplicateFinder
 import com.zenkit.contacts.domain.index.ContactIndex
 import com.zenkit.contacts.domain.link.ExternalContactLink
 import com.zenkit.contacts.domain.model.CallLogEntry
@@ -82,6 +83,7 @@ class ContactsViewModel(
             it.copy(
                 showAvatars = environment.getBooleanPref(KEY_SHOW_AVATARS, true),
                 onlyWithPhone = environment.getBooleanPref(KEY_ONLY_WITH_PHONE, false),
+                skipDuplicateOnImport = environment.getBooleanPref(KEY_SKIP_DUPLICATES_ON_IMPORT, false),
                 defaultSaveLocation = environment.getStringPref(KEY_SAVE_LOCATION, "本机").ifBlank { "本机" },
                 myCard = localCard,
                 vipIds = parseIds(environment.getStringPref(KEY_VIP_IDS)),
@@ -729,10 +731,17 @@ class ContactsViewModel(
     /** 从用户所选文档导入 vCard（支持一个文件里多张名片）。 */
     fun importVCard(uri: String) {
         if (_state.value.vcardBusy) return
+        val skipDuplicates = _state.value.skipDuplicateOnImport
+        val existing = _state.value.allContacts
         _state.update { it.copy(vcardBusy = true) }
         viewModelScope.launch {
             val result = io {
-                val drafts = VCard.parse(environment.readText(uri))
+                val parsed = VCard.parse(environment.readText(uri))
+                val (drafts, skipped) = if (skipDuplicates) {
+                    DuplicateFinder.partitionNewDrafts(parsed, existing)
+                } else {
+                    parsed to 0
+                }
                 var succeeded = 0
                 var failure: String? = null
                 for (draft in drafts) {
@@ -745,12 +754,24 @@ class ContactsViewModel(
                         if (failure == null) failure = errorMessage(e, "请稍后重试")
                     }
                 }
-                ImportOutcome(total = drafts.size, succeeded = succeeded, failure = failure)
+                ImportOutcome(
+                    total = parsed.size,
+                    succeeded = succeeded,
+                    failure = failure,
+                    skipped = skipped,
+                )
             }
             result.onSuccess { outcome ->
                 _state.update { it.copy(vcardBusy = false) }
+                val failed = outcome.total - outcome.skipped - outcome.succeeded
                 val message = when {
                     outcome.total == 0 -> "文件中没有可导入的联系人"
+                    outcome.succeeded == 0 && failed == 0 && outcome.skipped > 0 ->
+                        "未导入新联系人，已跳过 ${outcome.skipped} 位重复联系人"
+                    outcome.skipped > 0 && failed == 0 ->
+                        "已导入 ${outcome.succeeded} 位联系人，跳过 ${outcome.skipped} 位重复联系人"
+                    outcome.skipped > 0 ->
+                        "已导入 ${outcome.succeeded} 位联系人，跳过 ${outcome.skipped} 位重复，$failed 位失败：${outcome.failure.orEmpty()}"
                     outcome.succeeded == outcome.total -> "已导入 ${outcome.succeeded} 位联系人"
                     outcome.succeeded == 0 -> "导入失败：${outcome.failure ?: "请稍后重试"}"
                     else -> "已导入 ${outcome.succeeded} 位联系人，${outcome.total - outcome.succeeded} 位失败：${outcome.failure.orEmpty()}"
@@ -1057,6 +1078,11 @@ class ContactsViewModel(
     fun setDefaultSaveLocation(value: String) {
         environment.putStringPref(KEY_SAVE_LOCATION, value)
         _state.update { it.copy(defaultSaveLocation = value) }
+    }
+
+    fun setSkipDuplicateOnImport(value: Boolean) {
+        environment.putBooleanPref(KEY_SKIP_DUPLICATES_ON_IMPORT, value)
+        _state.update { it.copy(skipDuplicateOnImport = value) }
     }
 
     fun setAccountVisible(account: String, visible: Boolean) {
@@ -1374,6 +1400,7 @@ class ContactsViewModel(
     companion object {
         private const val KEY_SHOW_AVATARS = "setting_show_avatars"
         private const val KEY_ONLY_WITH_PHONE = "setting_only_with_phone"
+        private const val KEY_SKIP_DUPLICATES_ON_IMPORT = "setting_skip_duplicates_on_import"
         private const val KEY_SAVE_LOCATION = "setting_save_location"
         private const val KEY_HIDDEN_ACCOUNTS = "setting_hidden_accounts"
         private const val KEY_MY_CARD_NAME = "my_card_name"
@@ -1405,6 +1432,6 @@ private fun decodeFields(raw: String, count: Int): List<String> {
     return List(count) { parts.getOrElse(it) { "" } }
 }
 
-private data class ImportOutcome(val total: Int, val succeeded: Int, val failure: String?)
+private data class ImportOutcome(val total: Int, val succeeded: Int, val failure: String?, val skipped: Int = 0)
 
 private data class PendingExport(val count: Int, val text: String)

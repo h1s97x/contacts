@@ -294,6 +294,14 @@ fun ManageImportExportScreen(state: ContactsUiState, viewModel: ContactsViewMode
     ManagePage(title = "导入/导出联系人", onBack = viewModel::closeSubPage) {
         Spacer(Modifier.height(6.dp))
         CardSurface {
+            SettingSwitchRow(
+                title = "导入时跳过重复联系人",
+                subtitle = "按号码、邮箱或同名同公司与已有联系人判重",
+                checked = state.skipDuplicateOnImport,
+                onCheckedChange = viewModel::setSkipDuplicateOnImport,
+            )
+        }
+        CardSurface {
             SettingRow(
                 title = "从文件导入联系人",
                 subtitle = "选择 .vcf 文件，可一次导入多位联系人",
@@ -319,7 +327,7 @@ fun ManageImportExportScreen(state: ContactsUiState, viewModel: ContactsViewMode
                 onClick = viewModel::exportAll,
             )
         }
-        NoteText("导入与导出均使用系统文件选择器在本机完成，不会联网。导出的 vCard 包含姓名、电话、邮箱、地址、生日、纪念日与备注。")
+        NoteText("导入与导出均使用系统文件选择器在本机完成，不会联网。导出的 vCard 包含姓名、电话、邮箱、地址、生日、纪念日与备注。开启「导入时跳过重复联系人」后，与已有联系人或文件内前序名片重复的条目会被跳过并汇总提示，默认关闭。")
         if (state.vcardBusy) {
             Row(
                 modifier = Modifier.padding(horizontal = 6.dp, vertical = 4.dp),
@@ -515,10 +523,12 @@ fun ManageMergeScreen(state: ContactsUiState, viewModel: ContactsViewModel) {
                                     )
                                     val sample = group.contacts.firstOrNull()
                                     val samplePhone = sample?.primaryPhone?.takeIf { it.isNotBlank() } ?: group.phoneKey
+                                    val sampleEmail = sample?.emails?.firstOrNull().orEmpty()
+                                    val sampleCompany = sample?.company.orEmpty()
                                     val evidence = when {
                                         samplePhone.isNotBlank() -> PhoneFormatter.format(samplePhone)
-                                        !sample?.emails?.firstOrNull().isNullOrBlank() -> sample?.emails?.firstOrNull().orEmpty()
-                                        !sample?.company.isNullOrBlank() -> sample?.company.orEmpty()
+                                        sampleEmail.isNotBlank() -> sampleEmail
+                                        sampleCompany.isNotBlank() -> sampleCompany
                                         else -> ""
                                     }
                                     val subtitle = buildString {
