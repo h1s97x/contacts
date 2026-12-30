@@ -18,6 +18,7 @@ import com.zenkit.contacts.domain.model.ContactSummary
 import com.zenkit.contacts.domain.model.EmergencyInfo
 import com.zenkit.contacts.domain.model.MedicalInfo
 import com.zenkit.contacts.domain.model.MyCard
+import com.zenkit.contacts.domain.search.DialPadMatcher
 import com.zenkit.contacts.domain.validation.ContactValidation
 import com.zenkit.contacts.domain.validation.ContactValidator
 
@@ -134,6 +135,10 @@ data class ContactsUiState(
         }
 
     val missedCallCount: Int get() = callLog.count { it.direction == CallDirection.MISSED }
+
+    /** 拨号盘实时联想：按号码片段与姓名拼音首字母 T9 匹配可见联系人。 */
+    val dialPadMatches: List<ContactSummary>
+        get() = DialPadMatcher.match(visibleContacts, dialPadInput)
 
     /** 分组与重复联系人基于「要显示的联系人」过滤后的可见联系人集合。 */
     val visibleContacts: List<ContactSummary>

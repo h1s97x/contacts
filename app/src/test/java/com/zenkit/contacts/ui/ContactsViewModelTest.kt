@@ -865,6 +865,32 @@ class ContactsViewModelTest {
     }
 
     @Test
+    fun dialPadSuggestionsMatchPhoneAndPinyinT9() = runVm {
+        loadWith(
+            Contact(id = 1, name = "张三", phones = listOf(ContactPhone("13800138000"))),
+            Contact(id = 2, name = "李四", phones = listOf(ContactPhone("13900139000"))),
+            Contact(id = 3, name = "Alice", phones = listOf(ContactPhone("13600136000"))),
+        )
+        vm.openDialPad()
+        assertTrue(vm.state.value.dialPadMatches.isEmpty())
+
+        vm.dialPadAppend("138")
+        assertEquals(listOf("张三"), vm.state.value.dialPadMatches.map { it.displayName })
+
+        vm.dialPadClear()
+        vm.dialPadAppend("57")
+        assertEquals(listOf("李四"), vm.state.value.dialPadMatches.map { it.displayName })
+
+        vm.dialPadClear()
+        vm.dialPadAppend("254")
+        assertEquals(listOf("Alice"), vm.state.value.dialPadMatches.map { it.displayName })
+
+        vm.finishDial()
+        assertTrue(vm.state.value.dialPadMatches.isEmpty())
+        assertEquals("", vm.state.value.dialPadInput)
+    }
+
+    @Test
     fun switchTabClearsTransientState() = runVm {
         loadWith(Contact(id = 1, name = "张三"), Contact(id = 2, name = "李四"))
         vm.openGroups()

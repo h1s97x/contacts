@@ -802,7 +802,36 @@ fun DialPadSheet(state: ContactsUiState, viewModel: ContactsViewModel) {
                     }
                 }
             }
-            Spacer(Modifier.height(6.dp))
+            val matches = state.dialPadMatches
+            if (matches.isNotEmpty()) {
+                Spacer(Modifier.height(4.dp))
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(18.dp))
+                        .background(palette.surfaceAlt),
+                ) {
+                    matches.forEach { contact ->
+                        DialPadMatchRow(
+                            contact = contact,
+                            photoVersion = state.photoVersions[contact.id] ?: 0L,
+                            onOpen = {
+                                viewModel.finishDial()
+                                viewModel.openContact(contact.id)
+                            },
+                            onDial = contact.primaryPhone?.let { number ->
+                                {
+                                    dialWithFeedback(context, number, viewModel)
+                                    viewModel.finishDial()
+                                }
+                            },
+                        )
+                    }
+                }
+                Spacer(Modifier.height(8.dp))
+            } else {
+                Spacer(Modifier.height(6.dp))
+            }
             val keys = listOf(
                 Triple("1", "", ""),
                 Triple("2", "ABC", ""),
@@ -908,6 +937,79 @@ fun DialPadSheet(state: ContactsUiState, viewModel: ContactsViewModel) {
                         }
                     }
                 }
+            }
+        }
+    }
+}
+
+@Composable
+private fun DialPadMatchRow(
+    contact: ContactSummary,
+    photoVersion: Long,
+    onOpen: () -> Unit,
+    onDial: (() -> Unit)?,
+) {
+    val palette = LocalContactsPalette.current
+    val rowInteraction = remember { MutableInteractionSource() }
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(
+                interactionSource = rowInteraction,
+                indication = LocalIndication.current,
+                onClick = onOpen,
+            )
+            .padding(horizontal = 12.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        ContactAvatar(
+            name = contact.displayName,
+            photoUri = contact.photoUri,
+            size = 34.dp,
+            version = photoVersion,
+        )
+        Spacer(Modifier.width(10.dp))
+        Column(Modifier.weight(1f)) {
+            Text(
+                text = contact.displayName,
+                style = MaterialTheme.typography.bodyLarge,
+                color = palette.text,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            val subtitle = contact.primaryPhone?.let { PhoneFormatter.format(it) }.orEmpty()
+            if (subtitle.isNotEmpty()) {
+                Text(
+                    text = subtitle,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = palette.muted,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+        if (onDial != null) {
+            val dialInteraction = remember { MutableInteractionSource() }
+            Box(
+                modifier = Modifier
+                    .pressScale(dialInteraction, pressedScale = 0.88f)
+                    .size(36.dp)
+                    .clip(CircleShape)
+                    .background(palette.accent.copy(alpha = 0.18f))
+                    .clickable(
+                        interactionSource = dialInteraction,
+                        indication = LocalIndication.current,
+                        onClick = onDial,
+                    ),
+                contentAlignment = Alignment.Center,
+            ) {
+                AppIcon(
+                    kind = AppIconKind.Phone,
+                    contentDescription = "拨打 ${contact.displayName}",
+                    modifier = Modifier.size(16.dp),
+                    tint = palette.accent,
+                    strokeWidth = 2.0.dp,
+                )
             }
         }
     }
