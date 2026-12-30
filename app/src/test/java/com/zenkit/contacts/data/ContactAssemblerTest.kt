@@ -4,9 +4,15 @@ import com.zenkit.contacts.domain.model.AddressType
 import com.zenkit.contacts.domain.model.ContactAddress
 import com.zenkit.contacts.domain.model.ContactDate
 import com.zenkit.contacts.domain.model.ContactEmail
+import com.zenkit.contacts.domain.model.ContactIm
 import com.zenkit.contacts.domain.model.ContactPhone
+import com.zenkit.contacts.domain.model.ContactRelation
+import com.zenkit.contacts.domain.model.ContactWebsite
 import com.zenkit.contacts.domain.model.EmailType
+import com.zenkit.contacts.domain.model.ImType
 import com.zenkit.contacts.domain.model.PhoneType
+import com.zenkit.contacts.domain.model.RelationType
+import com.zenkit.contacts.domain.model.WebsiteType
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
@@ -151,6 +157,92 @@ class ContactAssemblerTest {
         EmailType.entries.forEach { type ->
             assertEquals(type, ContactAssembler.emailType(ContactAssembler.emailTypeCode(type)))
         }
+    }
+
+    @Test
+    fun assembleExtendedFields() {
+        val rows = listOf(
+            RawDataRow(DataKind.NAME, value = "王五"),
+            RawDataRow(DataKind.NICKNAME, value = "  "),
+            RawDataRow(DataKind.NICKNAME, value = " 小王 "),
+            RawDataRow(DataKind.NICKNAME, value = "老王"),
+            RawDataRow(DataKind.WEBSITE, value = "https://a.com", type = ContactAssembler.WEBSITE_HOMEPAGE),
+            RawDataRow(DataKind.WEBSITE, value = "https://blog.a.com", type = ContactAssembler.WEBSITE_BLOG),
+            RawDataRow(DataKind.WEBSITE, value = "  ", type = ContactAssembler.WEBSITE_WORK),
+            RawDataRow(DataKind.RELATION, value = "王大明", type = ContactAssembler.RELATION_PARENT),
+            RawDataRow(DataKind.RELATION, value = "李四", type = ContactAssembler.RELATION_FRIEND),
+            RawDataRow(DataKind.RELATION, value = "  ", type = ContactAssembler.RELATION_CHILD),
+            RawDataRow(
+                DataKind.IM,
+                value = "10001",
+                protocol = ContactAssembler.IM_QQ,
+                customProtocol = null,
+            ),
+            RawDataRow(
+                DataKind.IM,
+                value = "wx_wangwu",
+                protocol = ContactAssembler.IM_CUSTOM,
+                customProtocol = "微信",
+            ),
+            RawDataRow(
+                DataKind.IM,
+                value = "skype_wangwu",
+                protocol = ContactAssembler.IM_SKYPE,
+                customProtocol = null,
+            ),
+            RawDataRow(
+                DataKind.IM,
+                value = "other_wangwu",
+                protocol = ContactAssembler.IM_CUSTOM,
+                customProtocol = "钉钉",
+            ),
+        )
+        val contact = ContactAssembler.assemble(1L, null, false, rows)
+        assertEquals("小王", contact.nickname)
+        assertEquals(
+            listOf(
+                ContactWebsite("https://a.com", WebsiteType.HOMEPAGE),
+                ContactWebsite("https://blog.a.com", WebsiteType.BLOG),
+            ),
+            contact.websites,
+        )
+        assertEquals(
+            listOf(
+                ContactRelation("王大明", RelationType.PARENT),
+                ContactRelation("李四", RelationType.FRIEND),
+            ),
+            contact.relations,
+        )
+        assertEquals(
+            listOf(
+                ContactIm("10001", ImType.QQ),
+                ContactIm("wx_wangwu", ImType.WECHAT),
+                ContactIm("skype_wangwu", ImType.SKYPE),
+                ContactIm("other_wangwu", ImType.OTHER),
+            ),
+            contact.ims,
+        )
+    }
+
+    @Test
+    fun extendedTypeMapping() {
+        WebsiteType.entries.forEach { type ->
+            assertEquals(type, ContactAssembler.websiteType(ContactAssembler.websiteTypeCode(type)))
+        }
+        assertEquals(WebsiteType.OTHER, ContactAssembler.websiteType(99))
+        RelationType.entries.forEach { type ->
+            assertEquals(type, ContactAssembler.relationType(ContactAssembler.relationTypeCode(type)))
+        }
+        assertEquals(RelationType.OTHER, ContactAssembler.relationType(99))
+        ImType.entries.forEach { type ->
+            val code = ContactAssembler.imProtocolCode(type)
+            val custom = ContactAssembler.imCustomProtocol(type)
+            assertEquals(type, ContactAssembler.imType(code, custom))
+        }
+        assertEquals(ImType.OTHER, ContactAssembler.imType(null, null))
+        assertEquals(ImType.OTHER, ContactAssembler.imType(ContactAssembler.IM_CUSTOM, "钉钉"))
+        assertEquals(ImType.WECHAT, ContactAssembler.imType(ContactAssembler.IM_CUSTOM, " 微信 "))
+        assertNull(ContactAssembler.imCustomProtocol(ImType.QQ))
     }
 
     @Test

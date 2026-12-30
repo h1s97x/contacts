@@ -373,6 +373,15 @@ private fun ContactDetailContent(
                         textAlign = TextAlign.Center,
                     )
                 }
+                contact.nickname?.takeIf { it.isNotBlank() }?.let { nickname ->
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        text = "昵称：$nickname",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = palette.muted,
+                        textAlign = TextAlign.Center,
+                    )
+                }
             }
         }
 
@@ -494,6 +503,39 @@ private fun ContactDetailContent(
                                 color = palette.text,
                             )
                         }
+                    }
+                }
+            }
+        }
+
+        if (contact.websites.isNotEmpty()) {
+            Reveal(shown = shown, delayMs = 245, modifier = Modifier.fillMaxWidth()) {
+                DetailCard(title = "网站", icon = AppIconKind.Share) {
+                    contact.websites.forEachIndexed { index, website ->
+                        if (index > 0) Hairline()
+                        InfoRow(label = website.type.displayName, value = website.url)
+                    }
+                }
+            }
+        }
+
+        if (contact.relations.isNotEmpty()) {
+            Reveal(shown = shown, delayMs = 250, modifier = Modifier.fillMaxWidth()) {
+                DetailCard(title = "关系", icon = AppIconKind.Person) {
+                    contact.relations.forEachIndexed { index, relation ->
+                        if (index > 0) Hairline()
+                        InfoRow(label = relation.type.displayName, value = relation.name)
+                    }
+                }
+            }
+        }
+
+        if (contact.ims.isNotEmpty()) {
+            Reveal(shown = shown, delayMs = 255, modifier = Modifier.fillMaxWidth()) {
+                DetailCard(title = "即时通讯", icon = AppIconKind.Message) {
+                    contact.ims.forEachIndexed { index, im ->
+                        if (index > 0) Hairline()
+                        InfoRow(label = im.type.displayName, value = im.handle)
                     }
                 }
             }
@@ -864,7 +906,7 @@ private fun QrDialog(
     onShare: () -> Unit,
 ) {
     val palette = LocalContactsPalette.current
-    val matrix = remember(contact.id, contact.name, contact.phones, contact.emails, contact.company, contact.note) {
+    val matrix = remember(contact) {
         val vcard = VCard.write(contact)
         QrCodeEncoder.encodeText(vcard) ?: QrCodeEncoder.encodeText(
             buildString {

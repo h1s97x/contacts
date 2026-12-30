@@ -6,7 +6,7 @@ import com.zenkit.contacts.domain.model.ContactSummary
 
 /**
  * 联系人搜索：空格分词后每个关键字都需命中
- * （姓名 / 公司 / 职位 / 地址 / 备注 / 邮箱子串，拼音，号码片段）。
+ * （姓名 / 昵称 / 公司 / 职位 / 地址 / 备注 / 邮箱 / 网站 / 关系 / IM 子串，拼音，号码片段）。
  * 拼音支持首字母（"zs"）、全拼（"zhangsan"）与二者混输（"zhangs"），并识别常见多音字；
  * 姓名、公司与职位均可按拼音匹配。
  */
@@ -54,6 +54,10 @@ object ContactSearch {
         if (contact.city?.lowercase()?.contains(token) == true) return true
         if (contact.note?.lowercase()?.contains(token) == true) return true
         if (contact.emails.any { it.lowercase().contains(token) }) return true
+        if (contact.nickname?.lowercase()?.contains(token) == true) return true
+        if (contact.websites.any { it.lowercase().contains(token) }) return true
+        if (contact.relations.any { it.lowercase().contains(token) }) return true
+        if (contact.ims.any { it.lowercase().contains(token) }) return true
         return false
     }
 

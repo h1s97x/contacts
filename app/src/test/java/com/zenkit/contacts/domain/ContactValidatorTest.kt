@@ -3,9 +3,15 @@ package com.zenkit.contacts.domain
 import com.zenkit.contacts.domain.model.ContactAddress
 import com.zenkit.contacts.domain.model.ContactDraft
 import com.zenkit.contacts.domain.model.ContactEmail
+import com.zenkit.contacts.domain.model.ContactIm
 import com.zenkit.contacts.domain.model.ContactPhone
+import com.zenkit.contacts.domain.model.ContactRelation
+import com.zenkit.contacts.domain.model.ContactWebsite
 import com.zenkit.contacts.domain.model.EmailType
+import com.zenkit.contacts.domain.model.ImType
 import com.zenkit.contacts.domain.model.PhoneType
+import com.zenkit.contacts.domain.model.RelationType
+import com.zenkit.contacts.domain.model.WebsiteType
 import com.zenkit.contacts.domain.validation.ContactValidation
 import com.zenkit.contacts.domain.validation.ContactValidator
 import kotlin.test.Test
@@ -134,6 +140,77 @@ class ContactValidatorTest {
         assertNull(validation.phoneError(5))
         assertNull(validation.phoneError(-1))
         assertNull(validation.emailError(3))
+    }
+
+    @Test
+    fun extendedFieldsValidated() {
+        val ok = ContactDraft(
+            name = "张三",
+            nickname = "小张",
+            websites = listOf(ContactWebsite("https://example.com", WebsiteType.HOMEPAGE)),
+            relations = listOf(ContactRelation("张大", RelationType.PARENT)),
+            ims = listOf(ContactIm("wx_zhangsan", ImType.WECHAT)),
+        )
+        val okResult = ContactValidator.validate(ok)
+        assertTrue(okResult.isValid)
+        assertNull(okResult.nicknameError)
+        assertNull(okResult.websiteError(0))
+        assertNull(okResult.relationError(0))
+        assertNull(okResult.imError(0))
+
+        val bad = ContactDraft(
+            name = "张三",
+            nickname = "长".repeat(ContactValidator.MAX_NICKNAME + 1),
+            websites = listOf(
+                ContactWebsite("example.com", WebsiteType.HOMEPAGE),
+                ContactWebsite("ftp://example.com", WebsiteType.OTHER),
+                ContactWebsite("https://" + "a".repeat(ContactValidator.MAX_WEBSITE), WebsiteType.WORK),
+                ContactWebsite(" ", WebsiteType.BLOG),
+            ),
+            relations = listOf(ContactRelation("长".repeat(ContactValidator.MAX_RELATION + 1), RelationType.FRIEND)),
+            ims = listOf(ContactIm("a".repeat(ContactValidator.MAX_IM + 1), ImType.QQ)),
+        )
+        val result = ContactValidator.validate(bad)
+        assertFalse(result.isValid)
+        assertNotNull(result.nicknameError)
+        assertEquals("网址需以 http:// 或 https:// 开头", result.websiteError(0))
+        assertEquals("网址需以 http:// 或 https:// 开头", result.websiteError(1))
+        assertNotNull(result.websiteError(2))
+        assertNull(result.websiteError(3))
+        assertNotNull(result.relationError(0))
+        assertNotNull(result.imError(0))
+        assertNull(result.websiteError(9))
+        assertNull(result.relationError(9))
+        assertNull(result.imError(9))
+        assertTrue(ContactValidator.isValidWebsite("HTTP://Example.com"))
+        assertTrue(ContactValidator.isValidWebsite(" https://example.com "))
+        assertFalse(ContactValidator.isValidWebsite("www.example.com"))
+        assertFalse(ContactValidator.isValidWebsite(""))
+    }
+
+    @Test
+    fun cleanTrimsAndDropsBlankExtendedRows() {
+        val draft = ContactDraft(
+            name = " 张三 ",
+            nickname = " 小张 ",
+            websites = listOf(
+                ContactWebsite(" https://a.com ", WebsiteType.BLOG),
+                ContactWebsite("   ", WebsiteType.HOMEPAGE),
+            ),
+            relations = listOf(
+                ContactRelation(" 李四 ", RelationType.FRIEND),
+                ContactRelation(" ", RelationType.OTHER),
+            ),
+            ims = listOf(
+                ContactIm(" 10001 ", ImType.QQ),
+                ContactIm("", ImType.OTHER),
+            ),
+        )
+        val cleaned = ContactValidator.clean(draft)
+        assertEquals("小张", cleaned.nickname)
+        assertEquals(listOf(ContactWebsite("https://a.com", WebsiteType.BLOG)), cleaned.websites)
+        assertEquals(listOf(ContactRelation("李四", RelationType.FRIEND)), cleaned.relations)
+        assertEquals(listOf(ContactIm("10001", ImType.QQ)), cleaned.ims)
     }
 
     @Test

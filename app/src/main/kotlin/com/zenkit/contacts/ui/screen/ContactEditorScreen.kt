@@ -71,7 +71,10 @@ import com.zenkit.contacts.domain.date.ContactDates
 import com.zenkit.contacts.domain.model.AddressType
 import com.zenkit.contacts.domain.model.ContactDate
 import com.zenkit.contacts.domain.model.EmailType
+import com.zenkit.contacts.domain.model.ImType
 import com.zenkit.contacts.domain.model.PhoneType
+import com.zenkit.contacts.domain.model.RelationType
+import com.zenkit.contacts.domain.model.WebsiteType
 import com.zenkit.contacts.ui.ContactsViewModel
 import com.zenkit.contacts.ui.EditorUiState
 import com.zenkit.contacts.ui.components.AppIcon
@@ -172,6 +175,13 @@ fun ContactEditorScreen(editor: EditorUiState, viewModel: ContactsViewModel) {
                         onValueChange = viewModel::updateName,
                         label = "姓名",
                         error = editor.validation.nameError,
+                    )
+                    Spacer(Modifier.height(10.dp))
+                    FormTextField(
+                        value = draft.nickname,
+                        onValueChange = viewModel::updateNickname,
+                        label = "昵称",
+                        error = editor.validation.nicknameError,
                     )
                     Spacer(Modifier.height(10.dp))
                     FormTextField(
@@ -278,6 +288,89 @@ fun ContactEditorScreen(editor: EditorUiState, viewModel: ContactsViewModel) {
                             singleLine = false,
                             minLines = 2,
                         )
+                    }
+                }
+
+                // 网站
+                FormCard(title = "网站", actionLabel = "添加网站", onAction = viewModel::addWebsite) {
+                    if (draft.websites.isEmpty()) {
+                        EmptyHint("还没有网站，点击右上角「添加网站」")
+                    }
+                    draft.websites.forEachIndexed { index, website ->
+                        if (index > 0) Spacer(Modifier.height(8.dp))
+                        Row(verticalAlignment = Alignment.Top) {
+                            TypeSelector(
+                                current = website.type.displayName,
+                                options = WebsiteType.entries.map { it.displayName },
+                                onSelect = { i -> viewModel.updateWebsite(index, website.copy(type = WebsiteType.entries[i])) },
+                                modifier = Modifier.padding(top = 8.dp),
+                            )
+                            Spacer(Modifier.width(8.dp))
+                            FormTextField(
+                                value = website.url,
+                                onValueChange = { viewModel.updateWebsite(index, website.copy(url = it)) },
+                                label = "网址",
+                                placeholder = "https://",
+                                error = editor.validation.websiteError(index),
+                                modifier = Modifier.weight(1f),
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
+                            )
+                            RemoveButton(description = "删除此网站") { viewModel.removeWebsite(index) }
+                        }
+                    }
+                }
+
+                // 关系
+                FormCard(title = "关系", actionLabel = "添加关系", onAction = viewModel::addRelation) {
+                    if (draft.relations.isEmpty()) {
+                        EmptyHint("还没有关系，点击右上角「添加关系」")
+                    }
+                    draft.relations.forEachIndexed { index, relation ->
+                        if (index > 0) Spacer(Modifier.height(8.dp))
+                        Row(verticalAlignment = Alignment.Top) {
+                            TypeSelector(
+                                current = relation.type.displayName,
+                                options = RelationType.entries.map { it.displayName },
+                                onSelect = { i -> viewModel.updateRelation(index, relation.copy(type = RelationType.entries[i])) },
+                                modifier = Modifier.padding(top = 8.dp),
+                            )
+                            Spacer(Modifier.width(8.dp))
+                            FormTextField(
+                                value = relation.name,
+                                onValueChange = { viewModel.updateRelation(index, relation.copy(name = it)) },
+                                label = "对方姓名或称谓",
+                                error = editor.validation.relationError(index),
+                                modifier = Modifier.weight(1f),
+                            )
+                            RemoveButton(description = "删除此关系") { viewModel.removeRelation(index) }
+                        }
+                    }
+                }
+
+                // IM
+                FormCard(title = "即时通讯", actionLabel = "添加账号", onAction = viewModel::addIm) {
+                    if (draft.ims.isEmpty()) {
+                        EmptyHint("还没有即时通讯账号，点击右上角「添加账号」")
+                    }
+                    draft.ims.forEachIndexed { index, im ->
+                        if (index > 0) Spacer(Modifier.height(8.dp))
+                        Row(verticalAlignment = Alignment.Top) {
+                            TypeSelector(
+                                current = im.type.displayName,
+                                options = ImType.entries.map { it.displayName },
+                                onSelect = { i -> viewModel.updateIm(index, im.copy(type = ImType.entries[i])) },
+                                modifier = Modifier.padding(top = 8.dp),
+                            )
+                            Spacer(Modifier.width(8.dp))
+                            FormTextField(
+                                value = im.handle,
+                                onValueChange = { viewModel.updateIm(index, im.copy(handle = it)) },
+                                label = "账号",
+                                error = editor.validation.imError(index),
+                                modifier = Modifier.weight(1f),
+                            )
+                            RemoveButton(description = "删除此账号") { viewModel.removeIm(index) }
+                        }
                     }
                 }
 

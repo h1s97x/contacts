@@ -8,16 +8,23 @@ import com.zenkit.contacts.domain.model.ContactAddress
 import com.zenkit.contacts.domain.model.ContactDate
 import com.zenkit.contacts.domain.model.ContactDraft
 import com.zenkit.contacts.domain.model.ContactEmail
+import com.zenkit.contacts.domain.model.ContactIm
 import com.zenkit.contacts.domain.model.ContactPhone
+import com.zenkit.contacts.domain.model.ContactRelation
+import com.zenkit.contacts.domain.model.ContactWebsite
 import com.zenkit.contacts.domain.model.EmailType
+import com.zenkit.contacts.domain.model.ImType
 import com.zenkit.contacts.domain.model.PhoneType
+import com.zenkit.contacts.domain.model.RelationType
+import com.zenkit.contacts.domain.model.WebsiteType
 import com.zenkit.contacts.domain.validation.ContactValidator
 import java.nio.charset.Charset
 
 /**
  * 联系人 vCard 读写（纯 Kotlin，无第三方依赖）。
  *
- * - 写出 vCard 3.0（FN / N / ORG / TITLE / TEL / EMAIL / ADR / BDAY / X-ANNIVERSARY / NOTE），行尾 CRLF；
+ * - 写出 vCard 3.0（FN / N / NICKNAME / ORG / TITLE / TEL / EMAIL / ADR / BDAY / X-ANNIVERSARY / NOTE /
+ *   URL / RELATED / IMPP），行尾 CRLF；
  * - 读取兼容 2.1 / 3.0 / 4.0 常见写法：折行、Quoted-Printable、`\n` 等转义、带组名前缀的属性、大小写不敏感；
  * - 不解析照片（PHOTO）与未知属性，解析结果经 [ContactValidator.clean] 清洗。
  */
@@ -44,11 +51,18 @@ object VCard {
         contact.jobTitle?.trim()?.takeIf { it.isNotEmpty() }?.let {
             append("TITLE:").append(escape(it)).append(CRLF)
         }
+        contact.nickname?.trim()?.takeIf { it.isNotEmpty() }?.let {
+            append("NICKNAME:").append(escape(it)).append(CRLF)
+        }
         contact.phones.forEach { phone ->
             val type = when (phone.type) {
                 PhoneType.MOBILE -> "CELL"
                 PhoneType.HOME -> "HOME"
                 PhoneType.WORK -> "WORK"
+                PhoneType.FAX_WORK -> "WORK,FAX"
+                PhoneType.FAX_HOME -> "HOME,FAX"
+                PhoneType.PAGER -> "PAGER"
+                PhoneType.CALLBACK -> "CALLBACK"
                 PhoneType.OTHER -> "VOICE"
             }
             append("TEL;TYPE=").append(type).append(':').append(escape(phone.number)).append(CRLF)
@@ -73,6 +87,35 @@ object VCard {
         contact.anniversary?.let { append("X-ANNIVERSARY:").append(ContactDates.toIso(it)).append(CRLF) }
         contact.note?.trim()?.takeIf { it.isNotEmpty() }?.let {
             append("NOTE:").append(escape(it)).append(CRLF)
+        }
+        contact.websites.forEach { website ->
+            val type = when (website.type) {
+                WebsiteType.HOMEPAGE -> "HOMEPAGE"
+                WebsiteType.WORK -> "WORK"
+                WebsiteType.BLOG -> "BLOG"
+                WebsiteType.OTHER -> "OTHER"
+            }
+            append("URL;TYPE=").append(type).append(':').append(escape(website.url)).append(CRLF)
+        }
+        contact.relations.forEach { relation ->
+            val type = when (relation.type) {
+                RelationType.PARENT -> "PARENT"
+                RelationType.CHILD -> "CHILD"
+                RelationType.FRIEND -> "FRIEND"
+                RelationType.MANAGER -> "MANAGER"
+                RelationType.RELATIVE -> "RELATIVE"
+                RelationType.OTHER -> "OTHER"
+            }
+            append("RELATED;TYPE=").append(type).append(':').append(escape(relation.name)).append(CRLF)
+        }
+        contact.ims.forEach { im ->
+            val type = when (im.type) {
+                ImType.QQ -> "QQ"
+                ImType.WECHAT -> "WECHAT"
+                ImType.SKYPE -> "SKYPE"
+                ImType.OTHER -> "OTHER"
+            }
+            append("IMPP;TYPE=").append(type).append(':').append(escape(im.handle)).append(CRLF)
         }
         append("END:VCARD").append(CRLF)
     }
@@ -147,16 +190,11 @@ object VCard {
                 }
                 "ORG" -> if (current.company == null) current.company = value.substringBefore(';').trim()
                 "TITLE" -> if (current.jobTitle == null) current.jobTitle = value.trim()
+                "NICKNAME" -> if (current.nickname == null && value.isNotBlank()) current.nickname = value.trim()
                 "TEL" -> {
                     val number = value.trim()
                     if (number.isNotEmpty()) {
-                        val type = when (paramType(params)) {
-                            "CELL" -> PhoneType.MOBILE
-                            "HOME" -> PhoneType.HOME
-                            "WORK" -> PhoneType.WORK
-                            else -> PhoneType.OTHER
-                        }
-                        current.phones += ContactPhone(number, type)
+                        current.phones += ContactPhone(number, phoneTypeFromParams(params))
                     }
                 }
                 "EMAIL" -> {
@@ -189,6 +227,26 @@ object VCard {
                 "NOTE" -> if (value.isNotBlank()) {
                     current.note = current.note?.let { "$it\n$value" } ?: value
                 }
+                "URL" -> {
+                    val url = value.trim()
+                    if (url.isNotEmpty()) current.websites += ContactWebsite(url, websiteTypeFromParams(params))
+                }
+                "RELATED", "X-RELATION" -> {
+                    val name = value.trim()
+                    if (name.isNotEmpty()) current.relations += ContactRelation(name, relationTypeFromParams(params))
+                }
+                "IMPP", "X-QQ", "X-WECHAT", "X-SKYPE" -> {
+                    val handle = value.trim()
+                    if (handle.isNotEmpty()) {
+                        val type = when (name) {
+                            "X-QQ" -> ImType.QQ
+                            "X-WECHAT" -> ImType.WECHAT
+                            "X-SKYPE" -> ImType.SKYPE
+                            else -> imTypeFromParams(params)
+                        }
+                        current.ims += ContactIm(handle, type)
+                    }
+                }
             }
         }
         // 容错：缺少 END:VCARD 的残缺名片也尝试收下（仍遵守导入张数上限）
@@ -207,6 +265,10 @@ object VCard {
         var birthday: ContactDate? = null
         var anniversary: ContactDate? = null
         var note: String? = null
+        var nickname: String? = null
+        val websites = ArrayList<ContactWebsite>()
+        val relations = ArrayList<ContactRelation>()
+        val ims = ArrayList<ContactIm>()
 
         fun build(): ContactDraft? {
             val name = (fn?.trim()?.takeIf { it.isNotEmpty() } ?: n?.trim().orEmpty()).orEmpty()
@@ -220,11 +282,17 @@ object VCard {
                 birthday = birthday,
                 anniversary = anniversary,
                 note = note.orEmpty(),
+                nickname = nickname.orEmpty(),
+                websites = websites,
+                relations = relations,
+                ims = ims,
             )
             val cleaned = ContactValidator.clean(draft)
             val empty = cleaned.name.isEmpty() && cleaned.company.isEmpty() && cleaned.phones.isEmpty() &&
                 cleaned.emails.isEmpty() && cleaned.addresses.isEmpty() && cleaned.birthday == null &&
-                cleaned.anniversary == null && cleaned.note.isEmpty() && cleaned.jobTitle.isEmpty()
+                cleaned.anniversary == null && cleaned.note.isEmpty() && cleaned.jobTitle.isEmpty() &&
+                cleaned.nickname.isEmpty() && cleaned.websites.isEmpty() && cleaned.relations.isEmpty() &&
+                cleaned.ims.isEmpty()
             return if (empty) null else cleaned
         }
     }
@@ -294,6 +362,53 @@ object VCard {
 
     private fun paramType(params: Map<String, List<String>>): String =
         params["TYPE"]?.firstOrNull()?.uppercase().orEmpty()
+
+    private fun paramTypes(params: Map<String, List<String>>): Set<String> =
+        params["TYPE"]?.map { it.uppercase() }?.toSet().orEmpty()
+
+    private fun phoneTypeFromParams(params: Map<String, List<String>>): PhoneType {
+        val types = paramTypes(params)
+        return when {
+            "CELL" in types || "MOBILE" in types -> PhoneType.MOBILE
+            "FAX" in types && "WORK" in types -> PhoneType.FAX_WORK
+            "FAX" in types && "HOME" in types -> PhoneType.FAX_HOME
+            "FAX" in types -> PhoneType.FAX_WORK
+            "PAGER" in types -> PhoneType.PAGER
+            "CALLBACK" in types -> PhoneType.CALLBACK
+            "HOME" in types -> PhoneType.HOME
+            "WORK" in types -> PhoneType.WORK
+            else -> PhoneType.OTHER
+        }
+    }
+
+    private fun websiteTypeFromParams(params: Map<String, List<String>>): WebsiteType =
+        when (paramType(params)) {
+            "WORK" -> WebsiteType.WORK
+            "BLOG" -> WebsiteType.BLOG
+            "HOMEPAGE", "HOME" -> WebsiteType.HOMEPAGE
+            else -> WebsiteType.OTHER
+        }
+
+    private fun relationTypeFromParams(params: Map<String, List<String>>): RelationType {
+        val types = paramTypes(params)
+        return when {
+            "PARENT" in types || "FATHER" in types || "MOTHER" in types -> RelationType.PARENT
+            "CHILD" in types || "SON" in types || "DAUGHTER" in types -> RelationType.CHILD
+            "FRIEND" in types -> RelationType.FRIEND
+            "MANAGER" in types || "BOSS" in types || "COLLEAGUE" in types || "CO-WORKER" in types -> RelationType.MANAGER
+            "RELATIVE" in types || "RELATION" in types || "KIN" in types || "SIBLING" in types ||
+                "BROTHER" in types || "SISTER" in types || "SPOUSE" in types -> RelationType.RELATIVE
+            else -> RelationType.OTHER
+        }
+    }
+
+    private fun imTypeFromParams(params: Map<String, List<String>>): ImType =
+        when (paramType(params)) {
+            "QQ" -> ImType.QQ
+            "WECHAT", "WEIXIN" -> ImType.WECHAT
+            "SKYPE" -> ImType.SKYPE
+            else -> ImType.OTHER
+        }
 
     private fun decodeValue(raw: String, params: Map<String, List<String>>): String {
         val encoding = params["ENCODING"]?.firstOrNull().orEmpty()

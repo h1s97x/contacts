@@ -6,9 +6,15 @@ import com.zenkit.contacts.domain.model.Contact
 import com.zenkit.contacts.domain.model.ContactAddress
 import com.zenkit.contacts.domain.model.ContactDate
 import com.zenkit.contacts.domain.model.ContactEmail
+import com.zenkit.contacts.domain.model.ContactIm
 import com.zenkit.contacts.domain.model.ContactPhone
+import com.zenkit.contacts.domain.model.ContactRelation
+import com.zenkit.contacts.domain.model.ContactWebsite
 import com.zenkit.contacts.domain.model.EmailType
+import com.zenkit.contacts.domain.model.ImType
 import com.zenkit.contacts.domain.model.PhoneType
+import com.zenkit.contacts.domain.model.RelationType
+import com.zenkit.contacts.domain.model.WebsiteType
 
 /** 通讯录 Data 表中与联系人资料相关的数据类型。 */
 enum class DataKind {
@@ -19,14 +25,23 @@ enum class DataKind {
     EVENT,
     NOTE,
     ORGANIZATION,
+    NICKNAME,
+    WEBSITE,
+    RELATION,
+    IM,
 }
 
-/** 从 `ContactsContract.Data` 读出的一行；[value] 对应 DATA1，[secondaryValue] 对应 DATA4。 */
+/**
+ * 从 `ContactsContract.Data` 读出的一行：`value` 对应 DATA1，`type` 对应 DATA2，
+ * `secondaryValue` 对应 DATA4，`protocol` 对应 DATA5，`customProtocol` 对应 DATA6。
+ */
 data class RawDataRow(
     val kind: DataKind,
     val value: String? = null,
     val type: Int = 0,
     val secondaryValue: String? = null,
+    val protocol: Int? = null,
+    val customProtocol: String? = null,
 )
 
 /**
@@ -41,7 +56,11 @@ object ContactAssembler {
     const val PHONE_HOME = 1
     const val PHONE_MOBILE = 2
     const val PHONE_WORK = 3
+    const val PHONE_FAX_WORK = 4
+    const val PHONE_FAX_HOME = 5
+    const val PHONE_PAGER = 6
     const val PHONE_OTHER = 7
+    const val PHONE_CALLBACK = 8
 
     const val EMAIL_HOME = 1
     const val EMAIL_WORK = 2
@@ -51,10 +70,32 @@ object ContactAssembler {
     const val ADDRESS_WORK = 2
     const val ADDRESS_OTHER = 3
 
+    const val WEBSITE_HOMEPAGE = 1
+    const val WEBSITE_BLOG = 2
+    const val WEBSITE_WORK = 5
+    const val WEBSITE_OTHER = 7
+
+    const val RELATION_CUSTOM = 0
+    const val RELATION_CHILD = 3
+    const val RELATION_FRIEND = 6
+    const val RELATION_MANAGER = 7
+    const val RELATION_PARENT = 9
+    const val RELATION_RELATIVE = 12
+
+    const val IM_OTHER = 0
+    const val IM_SKYPE = 3
+    const val IM_QQ = 4
+    const val IM_CUSTOM = -1
+    const val IM_CUSTOM_WECHAT = "微信"
+
     fun phoneType(type: Int): PhoneType = when (type) {
         PHONE_MOBILE -> PhoneType.MOBILE
         PHONE_HOME -> PhoneType.HOME
         PHONE_WORK -> PhoneType.WORK
+        PHONE_FAX_WORK -> PhoneType.FAX_WORK
+        PHONE_FAX_HOME -> PhoneType.FAX_HOME
+        PHONE_PAGER -> PhoneType.PAGER
+        PHONE_CALLBACK -> PhoneType.CALLBACK
         else -> PhoneType.OTHER
     }
 
@@ -62,6 +103,10 @@ object ContactAssembler {
         PhoneType.MOBILE -> PHONE_MOBILE
         PhoneType.HOME -> PHONE_HOME
         PhoneType.WORK -> PHONE_WORK
+        PhoneType.FAX_WORK -> PHONE_FAX_WORK
+        PhoneType.FAX_HOME -> PHONE_FAX_HOME
+        PhoneType.PAGER -> PHONE_PAGER
+        PhoneType.CALLBACK -> PHONE_CALLBACK
         PhoneType.OTHER -> PHONE_OTHER
     }
 
@@ -89,6 +134,61 @@ object ContactAssembler {
         AddressType.OTHER -> ADDRESS_OTHER
     }
 
+    fun websiteType(type: Int): WebsiteType = when (type) {
+        WEBSITE_HOMEPAGE -> WebsiteType.HOMEPAGE
+        WEBSITE_BLOG -> WebsiteType.BLOG
+        WEBSITE_WORK -> WebsiteType.WORK
+        else -> WebsiteType.OTHER
+    }
+
+    fun websiteTypeCode(type: WebsiteType): Int = when (type) {
+        WebsiteType.HOMEPAGE -> WEBSITE_HOMEPAGE
+        WebsiteType.BLOG -> WEBSITE_BLOG
+        WebsiteType.WORK -> WEBSITE_WORK
+        WebsiteType.OTHER -> WEBSITE_OTHER
+    }
+
+    fun relationType(type: Int): RelationType = when (type) {
+        RELATION_PARENT -> RelationType.PARENT
+        RELATION_CHILD -> RelationType.CHILD
+        RELATION_FRIEND -> RelationType.FRIEND
+        RELATION_MANAGER -> RelationType.MANAGER
+        RELATION_RELATIVE -> RelationType.RELATIVE
+        else -> RelationType.OTHER
+    }
+
+    fun relationTypeCode(type: RelationType): Int = when (type) {
+        RelationType.PARENT -> RELATION_PARENT
+        RelationType.CHILD -> RELATION_CHILD
+        RelationType.FRIEND -> RELATION_FRIEND
+        RelationType.MANAGER -> RELATION_MANAGER
+        RelationType.RELATIVE -> RELATION_RELATIVE
+        RelationType.OTHER -> RELATION_CUSTOM
+    }
+
+    fun imType(protocol: Int?, customProtocol: String?): ImType = when (protocol) {
+        IM_QQ -> ImType.QQ
+        IM_SKYPE -> ImType.SKYPE
+        IM_CUSTOM -> if (customProtocol?.trim().equals(IM_CUSTOM_WECHAT, ignoreCase = true) == true) {
+            ImType.WECHAT
+        } else {
+            ImType.OTHER
+        }
+        else -> ImType.OTHER
+    }
+
+    fun imProtocolCode(type: ImType): Int = when (type) {
+        ImType.QQ -> IM_QQ
+        ImType.SKYPE -> IM_SKYPE
+        ImType.WECHAT -> IM_CUSTOM
+        ImType.OTHER -> IM_OTHER
+    }
+
+    fun imCustomProtocol(type: ImType): String? = when (type) {
+        ImType.WECHAT -> IM_CUSTOM_WECHAT
+        else -> null
+    }
+
     /** 同类型多条时取第一条非空值；未知事件类型（如其他纪念日）忽略。 */
     fun assemble(
         id: Long,
@@ -102,9 +202,13 @@ object ContactAssembler {
         var birthday: ContactDate? = null
         var anniversary: ContactDate? = null
         var note: String? = null
+        var nickname: String? = null
         val phones = ArrayList<ContactPhone>()
         val emails = ArrayList<ContactEmail>()
         val addresses = ArrayList<ContactAddress>()
+        val websites = ArrayList<ContactWebsite>()
+        val relations = ArrayList<ContactRelation>()
+        val ims = ArrayList<ContactIm>()
 
         rows.forEach { row ->
             val value = row.value?.trim().orEmpty()
@@ -126,6 +230,12 @@ object ContactAssembler {
                     }
                 }
                 DataKind.NOTE -> if (note == null && row.value?.isNotBlank() == true) note = row.value.trim()
+                DataKind.NICKNAME -> if (nickname == null && value.isNotEmpty()) nickname = value
+                DataKind.WEBSITE -> if (value.isNotEmpty()) websites += ContactWebsite(value, websiteType(row.type))
+                DataKind.RELATION -> if (value.isNotEmpty()) relations += ContactRelation(value, relationType(row.type))
+                DataKind.IM -> if (value.isNotEmpty()) {
+                    ims += ContactIm(value, imType(row.protocol, row.customProtocol))
+                }
             }
         }
 
@@ -142,6 +252,10 @@ object ContactAssembler {
             note = note,
             photoUri = photoUri,
             starred = starred,
+            nickname = nickname,
+            websites = websites,
+            relations = relations,
+            ims = ims,
         )
     }
 }

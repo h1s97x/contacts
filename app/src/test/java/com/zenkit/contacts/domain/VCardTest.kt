@@ -5,9 +5,15 @@ import com.zenkit.contacts.domain.model.Contact
 import com.zenkit.contacts.domain.model.ContactAddress
 import com.zenkit.contacts.domain.model.ContactDate
 import com.zenkit.contacts.domain.model.ContactEmail
+import com.zenkit.contacts.domain.model.ContactIm
 import com.zenkit.contacts.domain.model.ContactPhone
+import com.zenkit.contacts.domain.model.ContactRelation
+import com.zenkit.contacts.domain.model.ContactWebsite
 import com.zenkit.contacts.domain.model.EmailType
+import com.zenkit.contacts.domain.model.ImType
 import com.zenkit.contacts.domain.model.PhoneType
+import com.zenkit.contacts.domain.model.RelationType
+import com.zenkit.contacts.domain.model.WebsiteType
 import com.zenkit.contacts.domain.vcard.VCard
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -186,6 +192,118 @@ class VCardTest {
             byteArrayOf(0xD5.toByte(), 0xC5.toByte(), 0xC8.toByte(), 0xFD.toByte()) +
             "\r\nEND:VCARD\r\n".toByteArray(Charsets.US_ASCII)
         assertEquals("张三", VCard.parse(VCard.decode(gbk)).single().name)
+    }
+
+    @Test
+    fun writeAndParseExtendedFields() {
+        val contact = Contact(
+            id = 1,
+            name = "张三",
+            nickname = "小张",
+            phones = listOf(
+                ContactPhone("13800138000", PhoneType.MOBILE),
+                ContactPhone("010-12345678", PhoneType.WORK),
+                ContactPhone("021-11112222", PhoneType.FAX_WORK),
+                ContactPhone("021-33334444", PhoneType.FAX_HOME),
+                ContactPhone("123456", PhoneType.PAGER),
+                ContactPhone("020-55556666", PhoneType.CALLBACK),
+                ContactPhone("028-77778888", PhoneType.OTHER),
+            ),
+            websites = listOf(
+                ContactWebsite("https://zhangsan.example.com", WebsiteType.HOMEPAGE),
+                ContactWebsite("https://blog.example.com", WebsiteType.BLOG),
+                ContactWebsite("https://work.example.com", WebsiteType.WORK),
+                ContactWebsite("https://other.example.com", WebsiteType.OTHER),
+            ),
+            relations = listOf(
+                ContactRelation("张大", RelationType.PARENT),
+                ContactRelation("张小", RelationType.CHILD),
+                ContactRelation("李四", RelationType.FRIEND),
+                ContactRelation("王经理", RelationType.MANAGER),
+                ContactRelation("表姐", RelationType.RELATIVE),
+                ContactRelation("邻居", RelationType.OTHER),
+            ),
+            ims = listOf(
+                ContactIm("10001", ImType.QQ),
+                ContactIm("wx_zhangsan", ImType.WECHAT),
+                ContactIm("zhangsan.skype", ImType.SKYPE),
+                ContactIm("other_im", ImType.OTHER),
+            ),
+        )
+        val text = VCard.write(contact)
+        assertTrue(text.contains("NICKNAME:小张\r\n"))
+        assertTrue(text.contains("TEL;TYPE=WORK,FAX:021-11112222\r\n"))
+        assertTrue(text.contains("TEL;TYPE=HOME,FAX:021-33334444\r\n"))
+        assertTrue(text.contains("TEL;TYPE=PAGER:123456\r\n"))
+        assertTrue(text.contains("TEL;TYPE=CALLBACK:020-55556666\r\n"))
+        assertTrue(text.contains("TEL;TYPE=VOICE:028-77778888\r\n"))
+        assertTrue(text.contains("URL;TYPE=HOMEPAGE:https://zhangsan.example.com\r\n"))
+        assertTrue(text.contains("RELATED;TYPE=MANAGER:王经理\r\n"))
+        assertTrue(text.contains("IMPP;TYPE=WECHAT:wx_zhangsan\r\n"))
+
+        val draft = VCard.parse(text).single()
+        assertEquals("小张", draft.nickname)
+        assertEquals(contact.phones, draft.phones)
+        assertEquals(contact.websites, draft.websites)
+        assertEquals(contact.relations, draft.relations)
+        assertEquals(contact.ims, draft.ims)
+    }
+
+    @Test
+    fun parseLegacyExtendedProperties() {
+        val text = """
+            BEGIN:VCARD
+            VERSION:3.0
+            FN:Alice
+            NICKNAME:Ally
+            TEL;TYPE=CELL;TYPE=FAX:010-99999999
+            TEL;TYPE=FAX;TYPE=HOME:020-88888888
+            TEL;TYPE=FAX:030-77777777
+            TEL;TYPE=WORK:040-66666666
+            URL;TYPE=HOME:https://alice.example.com
+            URL;TYPE=WORK:https://work.alice.example.com
+            X-RELATION;TYPE=SPOUSE:Bob
+            RELATED;TYPE=COLLEAGUE:Carol
+            RELATED;TYPE=CUSTOM:Dave
+            X-QQ:12345
+            X-WECHAT:alice_wx
+            IMPP;TYPE=SKYPE:alice.skype
+            END:VCARD
+        """.trimIndent().replace("\n", "\r\n")
+        val draft = VCard.parse(text).single()
+        assertEquals("Ally", draft.nickname)
+        assertEquals(
+            listOf(
+                ContactPhone("010-99999999", PhoneType.MOBILE),
+                ContactPhone("020-88888888", PhoneType.FAX_HOME),
+                ContactPhone("030-77777777", PhoneType.FAX_WORK),
+                ContactPhone("040-66666666", PhoneType.WORK),
+            ),
+            draft.phones,
+        )
+        assertEquals(
+            listOf(
+                ContactWebsite("https://alice.example.com", WebsiteType.HOMEPAGE),
+                ContactWebsite("https://work.alice.example.com", WebsiteType.WORK),
+            ),
+            draft.websites,
+        )
+        assertEquals(
+            listOf(
+                ContactRelation("Bob", RelationType.RELATIVE),
+                ContactRelation("Carol", RelationType.MANAGER),
+                ContactRelation("Dave", RelationType.OTHER),
+            ),
+            draft.relations,
+        )
+        assertEquals(
+            listOf(
+                ContactIm("12345", ImType.QQ),
+                ContactIm("alice_wx", ImType.WECHAT),
+                ContactIm("alice.skype", ImType.SKYPE),
+            ),
+            draft.ims,
+        )
     }
 
     @Test

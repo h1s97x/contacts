@@ -193,6 +193,26 @@ class ContactSearchTest {
     }
 
     @Test
+    fun extendedFieldsMatch() {
+        val contact = ContactSummary(
+            id = 4,
+            displayName = "赵六",
+            nickname = "小赵同学",
+            websites = listOf("https://zhaoliu.example.com"),
+            relations = listOf("钱七"),
+            ims = listOf("wx_zhaoliu"),
+        )
+        val list = listOf(contact)
+        fun hits(query: String): Boolean = ContactSearch.filter(list, query).isNotEmpty()
+        assertTrue(hits("小赵"))
+        assertTrue(hits("EXAMPLE.COM"))
+        assertTrue(hits("钱七"))
+        assertTrue(hits("WX_ZHAO"))
+        assertTrue(hits("小赵 钱七"))
+        assertFalse(hits("小赵 不存在"))
+    }
+
+    @Test
     fun multiTokenMatchesAcrossDifferentFields() {
         val contacts = listOf(
             ContactSummary(

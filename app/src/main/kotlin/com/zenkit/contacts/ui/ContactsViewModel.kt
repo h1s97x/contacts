@@ -20,8 +20,11 @@ import com.zenkit.contacts.domain.model.ContactAddress
 import com.zenkit.contacts.domain.model.ContactDate
 import com.zenkit.contacts.domain.model.ContactDraft
 import com.zenkit.contacts.domain.model.ContactEmail
+import com.zenkit.contacts.domain.model.ContactIm
 import com.zenkit.contacts.domain.model.ContactPhone
+import com.zenkit.contacts.domain.model.ContactRelation
 import com.zenkit.contacts.domain.model.ContactSummary
+import com.zenkit.contacts.domain.model.ContactWebsite
 import com.zenkit.contacts.domain.model.EmergencyInfo
 import com.zenkit.contacts.domain.model.MedicalInfo
 import com.zenkit.contacts.domain.model.MyCard
@@ -368,6 +371,8 @@ class ContactsViewModel(
 
     fun updateNote(value: String) = editDraft { it.copy(note = value) }
 
+    fun updateNickname(value: String) = editDraft { it.copy(nickname = value) }
+
     fun addPhone() = editDraft { it.copy(phones = it.phones + ContactPhone()) }
 
     fun removePhone(index: Int) = editDraft {
@@ -396,6 +401,36 @@ class ContactsViewModel(
 
     fun updateAddress(index: Int, address: ContactAddress) = editDraft {
         it.copy(addresses = it.addresses.mapIndexed { i, old -> if (i == index) address else old })
+    }
+
+    fun addWebsite() = editDraft { it.copy(websites = it.websites + ContactWebsite()) }
+
+    fun removeWebsite(index: Int) = editDraft {
+        it.copy(websites = it.websites.filterIndexed { i, _ -> i != index })
+    }
+
+    fun updateWebsite(index: Int, website: ContactWebsite) = editDraft {
+        it.copy(websites = it.websites.mapIndexed { i, old -> if (i == index) website else old })
+    }
+
+    fun addRelation() = editDraft { it.copy(relations = it.relations + ContactRelation()) }
+
+    fun removeRelation(index: Int) = editDraft {
+        it.copy(relations = it.relations.filterIndexed { i, _ -> i != index })
+    }
+
+    fun updateRelation(index: Int, relation: ContactRelation) = editDraft {
+        it.copy(relations = it.relations.mapIndexed { i, old -> if (i == index) relation else old })
+    }
+
+    fun addIm() = editDraft { it.copy(ims = it.ims + ContactIm()) }
+
+    fun removeIm(index: Int) = editDraft {
+        it.copy(ims = it.ims.filterIndexed { i, _ -> i != index })
+    }
+
+    fun updateIm(index: Int, im: ContactIm) = editDraft {
+        it.copy(ims = it.ims.mapIndexed { i, old -> if (i == index) im else old })
     }
 
     fun setBirthday(date: ContactDate?) = editDraft { it.copy(birthday = date) }

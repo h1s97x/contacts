@@ -9,12 +9,16 @@ import android.provider.ContactsContract
 import android.provider.ContactsContract.AggregationExceptions
 import android.provider.ContactsContract.CommonDataKinds.Email
 import android.provider.ContactsContract.CommonDataKinds.Event
+import android.provider.ContactsContract.CommonDataKinds.Im
+import android.provider.ContactsContract.CommonDataKinds.Nickname
 import android.provider.ContactsContract.CommonDataKinds.Note
 import android.provider.ContactsContract.CommonDataKinds.Organization
 import android.provider.ContactsContract.CommonDataKinds.Phone
 import android.provider.ContactsContract.CommonDataKinds.Photo
+import android.provider.ContactsContract.CommonDataKinds.Relation
 import android.provider.ContactsContract.CommonDataKinds.StructuredName
 import android.provider.ContactsContract.CommonDataKinds.StructuredPostal
+import android.provider.ContactsContract.CommonDataKinds.Website
 import android.provider.ContactsContract.Contacts
 import android.provider.ContactsContract.Data
 import android.provider.ContactsContract.RawContacts
@@ -140,6 +144,39 @@ class SystemContactsRepository(context: Context) : ContactsRepository {
             }
         }
 
+        // 昵称 / 网站 / 关系 / IM：用于搜索。
+        val nicknameByContact = HashMap<Long, String>()
+        val websitesByContact = HashMap<Long, MutableList<String>>()
+        val relationsByContact = HashMap<Long, MutableList<String>>()
+        val imsByContact = HashMap<Long, MutableList<String>>()
+        runCatching {
+            resolver.query(
+                Data.CONTENT_URI,
+                arrayOf(Data.CONTACT_ID, Data.MIMETYPE, Data.DATA1),
+                "${Data.MIMETYPE} IN (?,?,?,?)",
+                arrayOf(
+                    Nickname.CONTENT_ITEM_TYPE,
+                    Website.CONTENT_ITEM_TYPE,
+                    Relation.CONTENT_ITEM_TYPE,
+                    Im.CONTENT_ITEM_TYPE,
+                ),
+                "${Data.CONTACT_ID} ASC, ${Data._ID} ASC",
+            )?.use { c ->
+                while (c.moveToNext()) {
+                    val id = c.getLong(0)
+                    val mime = c.getString(1)
+                    val value = c.getString(2)?.trim().orEmpty()
+                    if (value.isEmpty()) continue
+                    when (mime) {
+                        Nickname.CONTENT_ITEM_TYPE -> if (!nicknameByContact.containsKey(id)) nicknameByContact[id] = value
+                        Website.CONTENT_ITEM_TYPE -> websitesByContact.getOrPut(id) { ArrayList() } += value
+                        Relation.CONTENT_ITEM_TYPE -> relationsByContact.getOrPut(id) { ArrayList() } += value
+                        Im.CONTENT_ITEM_TYPE -> imsByContact.getOrPut(id) { ArrayList() } += value
+                    }
+                }
+            }
+        }
+
         // 账号 / 本机 / SIM 标签：用于「我的群组」的账号分组。
         val accountByContact = HashMap<Long, String>()
         runCatching {
@@ -203,6 +240,10 @@ class SystemContactsRepository(context: Context) : ContactsRepository {
                     accountLabel = accountByContact[id],
                     addresses = addressesByContact[id].orEmpty(),
                     note = noteByContact[id],
+                    nickname = nicknameByContact[id],
+                    websites = websitesByContact[id].orEmpty(),
+                    relations = relationsByContact[id].orEmpty(),
+                    ims = imsByContact[id].orEmpty(),
                 )
             }
         }
@@ -248,7 +289,7 @@ class SystemContactsRepository(context: Context) : ContactsRepository {
         val rows = ArrayList<RawDataRow>()
         resolver.query(
             Data.CONTENT_URI,
-            arrayOf(Data.MIMETYPE, Data.DATA1, Data.DATA2, Data.DATA4),
+            arrayOf(Data.MIMETYPE, Data.DATA1, Data.DATA2, Data.DATA4, Data.DATA5, Data.DATA6),
             "${Data.CONTACT_ID}=?",
             arrayOf(id.toString()),
             "${Data.MIMETYPE} ASC, ${Data._ID} ASC",
@@ -257,10 +298,20 @@ class SystemContactsRepository(context: Context) : ContactsRepository {
             val valueIdx = c.getColumnIndexOrThrow(Data.DATA1)
             val typeIdx = c.getColumnIndexOrThrow(Data.DATA2)
             val secondaryIdx = c.getColumnIndexOrThrow(Data.DATA4)
+            val protocolIdx = c.getColumnIndexOrThrow(Data.DATA5)
+            val customIdx = c.getColumnIndexOrThrow(Data.DATA6)
             while (c.moveToNext()) {
                 val kind = kindOf(c.getString(mimeIdx)) ?: continue
                 val type = if (c.isNull(typeIdx)) 0 else c.getInt(typeIdx)
-                rows += RawDataRow(kind, c.getString(valueIdx), type, c.getString(secondaryIdx))
+                val protocol = if (c.isNull(protocolIdx)) null else c.getInt(protocolIdx)
+                rows += RawDataRow(
+                    kind = kind,
+                    value = c.getString(valueIdx),
+                    type = type,
+                    secondaryValue = c.getString(secondaryIdx),
+                    protocol = protocol,
+                    customProtocol = c.getString(customIdx),
+                )
             }
         }
         return ContactAssembler.assemble(id, photoUri, starred, rows)
@@ -306,8 +357,12 @@ class SystemContactsRepository(context: Context) : ContactsRepository {
                 StructuredPostal.CONTENT_ITEM_TYPE,
                 Note.CONTENT_ITEM_TYPE,
                 Organization.CONTENT_ITEM_TYPE,
+                Nickname.CONTENT_ITEM_TYPE,
+                Website.CONTENT_ITEM_TYPE,
+                Relation.CONTENT_ITEM_TYPE,
+                Im.CONTENT_ITEM_TYPE,
             )
-            // 先清掉本应用管理的资料行（保留头像、群组、关系等其它行）。
+            // 先清掉本应用管理的资料行（保留头像、群组等其它行）。
             ops += ContentProviderOperation.newDelete(Data.CONTENT_URI)
                 .withSelection(
                     "${Data.RAW_CONTACT_ID}=? AND ${Data.MIMETYPE} IN (${managedMimes.joinToString(",") { "?" }})",
@@ -601,6 +656,12 @@ class SystemContactsRepository(context: Context) : ContactsRepository {
                 withValue(StructuredName.DISPLAY_NAME, draft.name)
             }
         }
+        if (draft.nickname.isNotEmpty()) {
+            add(Nickname.CONTENT_ITEM_TYPE) {
+                withValue(Nickname.NAME, draft.nickname)
+                withValue(Nickname.TYPE, Nickname.TYPE_DEFAULT)
+            }
+        }
         if (draft.company.isNotEmpty() || draft.jobTitle.isNotEmpty()) {
             add(Organization.CONTENT_ITEM_TYPE) {
                 if (draft.company.isNotEmpty()) withValue(Organization.COMPANY, draft.company)
@@ -642,6 +703,26 @@ class SystemContactsRepository(context: Context) : ContactsRepository {
                 withValue(Note.NOTE, draft.note)
             }
         }
+        draft.websites.forEach { website ->
+            add(Website.CONTENT_ITEM_TYPE) {
+                withValue(Website.URL, website.url)
+                withValue(Website.TYPE, ContactAssembler.websiteTypeCode(website.type))
+            }
+        }
+        draft.relations.forEach { relation ->
+            add(Relation.CONTENT_ITEM_TYPE) {
+                withValue(Relation.NAME, relation.name)
+                withValue(Relation.TYPE, ContactAssembler.relationTypeCode(relation.type))
+            }
+        }
+        draft.ims.forEach { im ->
+            add(Im.CONTENT_ITEM_TYPE) {
+                withValue(Im.DATA, im.handle)
+                withValue(Im.TYPE, Im.TYPE_OTHER)
+                withValue(Im.PROTOCOL, ContactAssembler.imProtocolCode(im.type))
+                ContactAssembler.imCustomProtocol(im.type)?.let { withValue(Im.CUSTOM_PROTOCOL, it) }
+            }
+        }
         return ops
     }
 
@@ -653,6 +734,10 @@ class SystemContactsRepository(context: Context) : ContactsRepository {
         Event.CONTENT_ITEM_TYPE -> DataKind.EVENT
         Note.CONTENT_ITEM_TYPE -> DataKind.NOTE
         Organization.CONTENT_ITEM_TYPE -> DataKind.ORGANIZATION
+        Nickname.CONTENT_ITEM_TYPE -> DataKind.NICKNAME
+        Website.CONTENT_ITEM_TYPE -> DataKind.WEBSITE
+        Relation.CONTENT_ITEM_TYPE -> DataKind.RELATION
+        Im.CONTENT_ITEM_TYPE -> DataKind.IM
         else -> null
     }
 

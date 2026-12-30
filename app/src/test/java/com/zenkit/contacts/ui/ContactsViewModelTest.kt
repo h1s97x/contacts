@@ -7,11 +7,17 @@ import com.zenkit.contacts.domain.model.CallLogEntry
 import com.zenkit.contacts.domain.model.Contact
 import com.zenkit.contacts.domain.model.ContactDraft
 import com.zenkit.contacts.domain.model.ContactEmail
+import com.zenkit.contacts.domain.model.ContactIm
 import com.zenkit.contacts.domain.model.ContactPhone
+import com.zenkit.contacts.domain.model.ContactRelation
 import com.zenkit.contacts.domain.model.ContactSummary
+import com.zenkit.contacts.domain.model.ContactWebsite
 import com.zenkit.contacts.domain.model.EmergencyInfo
+import com.zenkit.contacts.domain.model.ImType
 import com.zenkit.contacts.domain.model.MedicalInfo
 import com.zenkit.contacts.domain.model.MyCard
+import com.zenkit.contacts.domain.model.RelationType
+import com.zenkit.contacts.domain.model.WebsiteType
 import com.zenkit.contacts.domain.vcard.VCard
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -299,6 +305,106 @@ class ContactsViewModelTest {
         assertFalse(detail.loading)
         assertEquals("极光科技", detail.contact?.company)
         assertEquals(listOf("已保存修改"), messages())
+    }
+
+    @Test
+    fun editContactExtendedFieldsValidatesAndSaves() = runVm {
+        loadWith(Contact(id = 1, name = "张三", phones = listOf(ContactPhone("13800138000"))))
+        vm.openContact(1)
+        advanceUntilIdle()
+
+        vm.editContact()
+        vm.updateNickname(" 小张 ")
+        vm.addWebsite()
+        vm.addWebsite()
+        vm.updateWebsite(0, ContactWebsite("https://example.com", WebsiteType.BLOG))
+        vm.updateWebsite(1, ContactWebsite("not-a-url", WebsiteType.WORK))
+        vm.addRelation()
+        vm.updateRelation(0, ContactRelation("张大", RelationType.PARENT))
+        vm.addIm()
+        vm.updateIm(0, ContactIm("wx_zhangsan", ImType.WECHAT))
+        assertTrue(vm.state.value.editor!!.isDirty)
+
+        vm.requestSave()
+        assertTrue(vm.state.value.editor!!.showErrors)
+        assertNotNull(vm.state.value.editor!!.validation.websiteError(1))
+        assertNull(vm.state.value.confirm)
+        advanceUntilIdle()
+        assertEquals(listOf("请检查标红的内容"), messages())
+
+        vm.removeWebsite(1)
+        vm.requestSave()
+        assertEquals(ConfirmAction.SAVE_EDIT, vm.state.value.confirm?.action)
+        vm.confirmDialog()
+        advanceUntilIdle()
+
+        val saved = repo.contacts.getValue(1)
+        assertEquals("小张", saved.nickname)
+        assertEquals(listOf(ContactWebsite("https://example.com", WebsiteType.BLOG)), saved.websites)
+        assertEquals(listOf(ContactRelation("张大", RelationType.PARENT)), saved.relations)
+        assertEquals(listOf(ContactIm("wx_zhangsan", ImType.WECHAT)), saved.ims)
+        val detail = vm.state.value.detail!!
+        assertEquals("小张", detail.contact?.nickname)
+        assertEquals(listOf(ContactWebsite("https://example.com", WebsiteType.BLOG)), detail.contact?.websites)
+        assertEquals(ContactsScreen.DETAIL, vm.state.value.screen)
+    }
+
+    @Test
+    fun editorsCanRemoveExtendedRows() = runVm {
+        loadWith(
+            Contact(
+                id = 1,
+                name = "张三",
+                nickname = "小张",
+                websites = listOf(ContactWebsite("https://example.com", WebsiteType.BLOG)),
+                relations = listOf(ContactRelation("张大", RelationType.PARENT)),
+                ims = listOf(ContactIm("wx_zhangsan", ImType.WECHAT)),
+            ),
+        )
+        vm.openContact(1)
+        advanceUntilIdle()
+        vm.editContact()
+        assertEquals("小张", vm.state.value.editor!!.draft.nickname)
+        vm.removeWebsite(0)
+        vm.removeRelation(0)
+        vm.removeIm(0)
+        vm.updateNickname("")
+        val draft = vm.state.value.editor!!.draft
+        assertTrue(draft.websites.isEmpty())
+        assertTrue(draft.relations.isEmpty())
+        assertTrue(draft.ims.isEmpty())
+        vm.requestSave()
+        vm.confirmDialog()
+        advanceUntilIdle()
+        val saved = repo.contacts.getValue(1)
+        assertNull(saved.nickname)
+        assertTrue(saved.websites.isEmpty())
+        assertTrue(saved.relations.isEmpty())
+        assertTrue(saved.ims.isEmpty())
+    }
+
+    @Test
+    fun searchMatchesExtendedFieldsAfterLoad() = runVm {
+        loadWith(
+            Contact(
+                id = 1,
+                name = "张三",
+                nickname = "小张同学",
+                websites = listOf(ContactWebsite("https://zs.example.com", WebsiteType.BLOG)),
+                relations = listOf(ContactRelation("李四", RelationType.FRIEND)),
+                ims = listOf(ContactIm("wx_zs", ImType.WECHAT)),
+            ),
+            Contact(id = 2, name = "王五"),
+        )
+        vm.onQueryChange("zs.example")
+        advanceUntilIdle()
+        assertEquals(listOf("张三"), vm.state.value.sections.flatMap { it.contacts }.map { it.displayName })
+        vm.onQueryChange("wx_zs")
+        advanceUntilIdle()
+        assertEquals(listOf("张三"), vm.state.value.sections.flatMap { it.contacts }.map { it.displayName })
+        vm.onQueryChange("小张")
+        advanceUntilIdle()
+        assertEquals(listOf("张三"), vm.state.value.sections.flatMap { it.contacts }.map { it.displayName })
     }
 
     @Test
@@ -1676,6 +1782,10 @@ private class FakeContactsRepository : ContactsRepository {
                 emails = c.emails.map { it.address },
                 photoUri = c.photoUri,
                 starred = c.starred,
+                nickname = c.nickname,
+                websites = c.websites.map { it.url },
+                relations = c.relations.map { it.name },
+                ims = c.ims.map { it.handle },
             )
         }
     }
@@ -1758,4 +1868,8 @@ private fun ContactDraft.toContact(id: Long): Contact = Contact(
     anniversary = anniversary,
     note = note.ifBlank { null },
     starred = false,
+    nickname = nickname.ifBlank { null },
+    websites = websites,
+    relations = relations,
+    ims = ims,
 )
