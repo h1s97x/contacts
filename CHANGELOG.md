@@ -6,6 +6,28 @@ The format is based on Keep a Changelog.
 
 ## [Unreleased]
 
+## [0.0.5] - 2026-12-31
+
+版本号升至 0.0.5（`VERSION_NAME=0.0.5`，`VERSION_CODE=5`）。
+
+### Added
+
+- 字段与 vCard 扩展：联系人新增昵称、网站（主页 / 工作 / 博客 / 其他，仅接受 `http://` / `https://`）、关系（父母 / 子女 / 朋友 / 经理 / 亲戚 / 其他）与即时通讯（QQ / 微信 / Skype / 其他）；号码类型扩展至手机、住宅、工作、工作传真、住宅传真、寻呼机、回拨与其他 8 种。编辑页支持新增 / 修改 / 删除并逐项校验，详情页展示昵称与扩展资料卡片；搜索覆盖昵称、网站、关系与即时通讯；vCard 3.0 读写新增 `NICKNAME`、多 `TYPE` 的 `TEL`、`URL`、`RELATED`、`IMPP` / `X-QQ` / `X-WECHAT` / `X-SKYPE` 等属性。
+- 列表滑动快捷动作：联系人列表行右滑露出「拨号」并调起 `ACTION_DIAL`（无号码时提示），左滑露出「收藏 / 取消收藏」并发起二次确认；滑动后行回弹不删除，多选模式下禁用滑动手势。
+- 收藏联系人置顶：联系人管理新增「收藏联系人置顶」开关（默认关闭，本机持久化）；开启后收藏联系人在列表最前单独展示「收藏」分组，不再重复出现在字母分组，兼容搜索 / 收藏筛选与增量渲染分页。
+- 新增单测 17 条：`ContactAssemblerTest`、`VCardTest`、`ContactValidatorTest`、`ContactSearchTest`、`ContactsViewModelTest` 补充扩展字段读写与校验用例；`ContactIndexTest` 与 `ContactsViewModelTest` 补充置顶分组、窗口截断、收藏同步与持久化用例。
+
+### Changed
+
+- `Contact` / `ContactSummary` / `ContactDraft` 新增 `nickname`、`websites`、`relations`、`ims` 字段，`PhoneType` 扩展至 8 种；`SystemContactsRepository` 读写对应 `Data` 行并纳入受管 mimetype；`ContactAssembler`、`ContactValidator`、`ContactSearch`、`VCard` 同步支持。
+- `ContactIndex.buildSections` 新增 `pinStarred` 参数与 `PINNED` 分组键，`ContactsUiState` 新增 `pinStarredContacts`，`ContactsViewModel` 新增 `setPinStarredContacts` 并持久化。
+- `ContactsViewModel.requestStarToggle` 支持按联系人 id 发起收藏确认（含确认弹窗的 `contactId`），不依赖详情页已打开；`ContactListScreen` 使用 `SwipeToDismissBox` 实现滑动动作与背景。
+- 管理页、详情页与编辑页新增对应开关、卡片与表单；README / TODO / 验收清单同步。
+
+### Tests
+
+- `:app:testDebugUnitTest` 227 条单测全部通过（16 个测试文件，0 失败 / 0 跳过），`:app:assembleDebug` 与 `:app:ktlintCheck` 通过。
+
 ## [0.0.4] - 2026-12-31
 
 版本号升至 0.0.4（`VERSION_NAME=0.0.4`，`VERSION_CODE=4`）。
