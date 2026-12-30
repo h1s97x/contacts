@@ -1246,6 +1246,45 @@ class ContactsViewModelTest {
         assertTrue(restored.hiddenAccounts.isEmpty())
     }
 
+    @Test
+    fun pinStarredContactsPinsStarredAndPersists() = runVm {
+        loadWith(
+            Contact(id = 1, name = "张三", starred = true),
+            Contact(id = 2, name = "Alice", starred = false),
+            Contact(id = 3, name = "李四", starred = true),
+        )
+        assertEquals(listOf("A", "L", "Z"), vm.state.value.sections.map { it.key })
+        assertFalse(vm.state.value.pinStarredContacts)
+
+        vm.setPinStarredContacts(true)
+        assertTrue(vm.state.value.pinStarredContacts)
+        val sections = vm.state.value.sections
+        assertEquals(listOf("收藏", "A"), sections.map { it.key })
+        assertEquals(listOf("李四", "张三"), sections.first().contacts.map { it.displayName })
+        assertEquals(listOf("Alice"), sections.last().contacts.map { it.displayName })
+        assertEquals(3, vm.state.value.visibleCount)
+
+        // 收藏状态变化后置顶分组同步重建
+        vm.requestStarToggle(2)
+        vm.confirmDialog()
+        advanceUntilIdle()
+        assertEquals(listOf("收藏"), vm.state.value.sections.map { it.key })
+        assertEquals(
+            setOf("Alice", "李四", "张三"),
+            vm.state.value.sections.single().contacts.map { it.displayName }.toSet(),
+        )
+
+        // 搜索时仍按置顶分组展示
+        vm.onQueryChange("Alice")
+        assertEquals(listOf("收藏"), vm.state.value.sections.map { it.key })
+        assertEquals(1, vm.state.value.visibleCount)
+        vm.onQueryChange("")
+        assertEquals(3, vm.state.value.visibleCount)
+
+        val restored = ContactsViewModel(repo, env, dispatcher).state.value
+        assertTrue(restored.pinStarredContacts)
+    }
+
     // ---------- 合并重复 / SIM / 紧急与医疗 ----------
 
     @Test

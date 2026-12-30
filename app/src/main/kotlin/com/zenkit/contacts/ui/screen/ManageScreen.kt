@@ -97,6 +97,13 @@ fun ManageScreen(state: ContactsUiState, viewModel: ContactsViewModel) {
                     checked = state.onlyWithPhone,
                     onCheckedChange = viewModel::setOnlyWithPhone,
                 )
+                RowHairline(startPadding = 14)
+                SettingSwitchRow(
+                    title = "收藏联系人置顶",
+                    subtitle = "开启后收藏的联系人单独置顶分组显示",
+                    checked = state.pinStarredContacts,
+                    onCheckedChange = viewModel::setPinStarredContacts,
+                )
             }
 
             CardSurface {

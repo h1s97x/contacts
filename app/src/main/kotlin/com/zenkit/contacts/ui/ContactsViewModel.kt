@@ -86,6 +86,7 @@ class ContactsViewModel(
             it.copy(
                 showAvatars = environment.getBooleanPref(KEY_SHOW_AVATARS, true),
                 onlyWithPhone = environment.getBooleanPref(KEY_ONLY_WITH_PHONE, false),
+                pinStarredContacts = environment.getBooleanPref(KEY_PIN_STARRED_CONTACTS, false),
                 skipDuplicateOnImport = environment.getBooleanPref(KEY_SKIP_DUPLICATES_ON_IMPORT, false),
                 defaultSaveLocation = environment.getStringPref(KEY_SAVE_LOCATION, "本机").ifBlank { "本机" },
                 myCard = localCard,
@@ -1118,6 +1119,13 @@ class ContactsViewModel(
         }
     }
 
+    fun setPinStarredContacts(value: Boolean) {
+        environment.putBooleanPref(KEY_PIN_STARRED_CONTACTS, value)
+        _state.update { st ->
+            st.copy(pinStarredContacts = value).withFilter(query = st.query, starredOnly = st.starredOnly)
+        }
+    }
+
     fun setDefaultSaveLocation(value: String) {
         environment.putStringPref(KEY_SAVE_LOCATION, value)
         _state.update { it.copy(defaultSaveLocation = value) }
@@ -1382,7 +1390,7 @@ class ContactsViewModel(
                 (!onlyWithPhone || contact.phones.isNotEmpty())
         }
         val filtered = ContactSearch.filter(visible, query, starredOnly)
-        val nextSections = ContactIndex.buildSections(filtered)
+        val nextSections = ContactIndex.buildSections(filtered, pinStarred = pinStarredContacts)
         val visibleIds = nextSections.flatMapTo(HashSet()) { section -> section.contacts.map { it.id } }
         return copy(
             allContacts = list,
@@ -1402,7 +1410,7 @@ class ContactsViewModel(
                 (!onlyWithPhone || contact.phones.isNotEmpty())
         }
         val filtered = ContactSearch.filter(base, query, starredOnly)
-        val nextSections = ContactIndex.buildSections(filtered)
+        val nextSections = ContactIndex.buildSections(filtered, pinStarred = pinStarredContacts)
         val visible = nextSections.flatMapTo(HashSet()) { section -> section.contacts.map { it.id } }
         return copy(
             query = query,
@@ -1443,6 +1451,7 @@ class ContactsViewModel(
     companion object {
         private const val KEY_SHOW_AVATARS = "setting_show_avatars"
         private const val KEY_ONLY_WITH_PHONE = "setting_only_with_phone"
+        private const val KEY_PIN_STARRED_CONTACTS = "setting_pin_starred_contacts"
         private const val KEY_SKIP_DUPLICATES_ON_IMPORT = "setting_skip_duplicates_on_import"
         private const val KEY_SAVE_LOCATION = "setting_save_location"
         private const val KEY_HIDDEN_ACCOUNTS = "setting_hidden_accounts"

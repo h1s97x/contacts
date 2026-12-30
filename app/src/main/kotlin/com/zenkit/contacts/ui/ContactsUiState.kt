@@ -85,6 +85,7 @@ data class ContactsUiState(
     // ---- 本机设置与本地信息 ----
     val showAvatars: Boolean = true,
     val onlyWithPhone: Boolean = false,
+    val pinStarredContacts: Boolean = false,
     val skipDuplicateOnImport: Boolean = false,
     val defaultSaveLocation: String = "本机",
     val hiddenAccounts: Set<String> = emptySet(),

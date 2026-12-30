@@ -8,7 +8,8 @@ import kotlin.test.assertTrue
 
 class ContactIndexTest {
 
-    private fun summary(id: Long, name: String) = ContactSummary(id = id, displayName = name)
+    private fun summary(id: Long, name: String, starred: Boolean = false) =
+        ContactSummary(id = id, displayName = name, starred = starred)
 
     @Test
     fun sectionKeyUsesFirstCharacterInitial() {
@@ -95,5 +96,61 @@ class ContactIndexTest {
         assertTrue(ContactIndex.window(sections, 0).isEmpty())
         assertTrue(ContactIndex.window(sections, -3).isEmpty())
         assertTrue(ContactIndex.window(emptyList(), 10).isEmpty())
+    }
+
+    @Test
+    fun orderPutsPinnedFirst() {
+        assertEquals(-1, ContactIndex.order(ContactIndex.PINNED))
+    }
+
+    @Test
+    fun buildSectionsPinsStarredFirstWhenEnabled() {
+        val contacts = listOf(
+            summary(1, "张三", starred = true),
+            summary(2, "Alice"),
+            summary(3, "李四", starred = true),
+            summary(4, "阿明", starred = true),
+            summary(5, "123"),
+            summary(6, "Bob"),
+        )
+        val sections = ContactIndex.buildSections(contacts, pinStarred = true)
+        assertEquals(listOf(ContactIndex.PINNED, "A", "B", "#"), sections.map { it.key })
+        assertEquals(listOf("阿明", "李四", "张三"), sections.first().contacts.map { it.displayName })
+        // 收藏联系人不再出现在字母分组中
+        assertEquals(listOf("Alice"), sections.first { it.key == "A" }.contacts.map { it.displayName })
+        assertEquals(listOf("Bob"), sections.first { it.key == "B" }.contacts.map { it.displayName })
+
+        val disabled = ContactIndex.buildSections(contacts)
+        assertTrue(disabled.none { it.key == ContactIndex.PINNED })
+        assertEquals(listOf("Alice", "阿明"), disabled.first { it.key == "A" }.contacts.map { it.displayName })
+    }
+
+    @Test
+    fun buildSectionsSkipsPinnedGroupWithoutStarred() {
+        val sections = ContactIndex.buildSections(listOf(summary(1, "Alice")), pinStarred = true)
+        assertEquals(listOf("A"), sections.map { it.key })
+    }
+
+    @Test
+    fun windowHandlesPinnedSection() {
+        val contacts = listOf(
+            summary(1, "张三", starred = true),
+            summary(2, "阿明", starred = true),
+            summary(3, "Alice"),
+        )
+        val sections = ContactIndex.buildSections(contacts, pinStarred = true)
+        assertEquals(listOf(ContactIndex.PINNED, "A"), sections.map { it.key })
+
+        val one = ContactIndex.window(sections, 1)
+        assertEquals(listOf(ContactIndex.PINNED), one.map { it.key })
+        assertEquals(listOf("阿明"), one.single().contacts.map { it.displayName })
+
+        val two = ContactIndex.window(sections, 2)
+        assertEquals(listOf(ContactIndex.PINNED), two.map { it.key })
+        assertEquals(listOf("阿明", "张三"), two.single().contacts.map { it.displayName })
+
+        val three = ContactIndex.window(sections, 3)
+        assertEquals(listOf(ContactIndex.PINNED, "A"), three.map { it.key })
+        assertEquals(listOf("Alice"), three.last().contacts.map { it.displayName })
     }
 }

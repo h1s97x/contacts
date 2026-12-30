@@ -10,6 +10,9 @@ data class ContactSection(val key: String, val contacts: List<ContactSummary>)
 object ContactIndex {
 
     const val OTHER = "#"
+
+    /** 收藏置顶分组：开启置顶后，收藏联系人在此分组内单独展示。 */
+    const val PINNED = "收藏"
     private val LETTERS = ('A'..'Z').map { it.toString() }
 
     fun sectionKey(name: String): String {
@@ -26,20 +29,28 @@ object ContactIndex {
         }
     }
 
-    fun buildSections(contacts: List<ContactSummary>): List<ContactSection> {
-        val grouped = contacts.groupBy { sectionKey(it.displayName) }
+    fun buildSections(contacts: List<ContactSummary>, pinStarred: Boolean = false): List<ContactSection> {
+        val pinned = if (pinStarred) sortByName(contacts.filter { it.starred }) { it.displayName } else emptyList()
+        val rest = if (pinStarred) contacts.filterNot { it.starred } else contacts
+        val grouped = rest.groupBy { sectionKey(it.displayName) }
         val keys = buildList {
             LETTERS.forEach { if (grouped.containsKey(it)) add(it) }
             if (grouped.containsKey(OTHER)) add(OTHER)
         }
-        return keys.map { key ->
-            ContactSection(key, sortByName(grouped.getValue(key)) { it.displayName })
+        return buildList {
+            if (pinned.isNotEmpty()) add(ContactSection(PINNED, pinned))
+            keys.forEach { key ->
+                add(ContactSection(key, sortByName(grouped.getValue(key)) { it.displayName }))
+            }
         }
     }
 
-    /** 排序权重：A=0 … Z=25，#=26。 */
-    fun order(key: String): Int =
-        if (key == OTHER) 26 else (key.firstOrNull()?.let { it - 'A' } ?: 26).coerceIn(0, 26)
+    /** 排序权重：收藏置顶=-1，A=0 … Z=25，#=26。 */
+    fun order(key: String): Int = when {
+        key == PINNED -> -1
+        key == OTHER -> 26
+        else -> (key.firstOrNull()?.let { it - 'A' } ?: 26).coerceIn(0, 26)
+    }
 
     /** 按顺序截取前 [limit] 位联系人用于增量渲染；分组超出上限时截断该组，后续分组不再包含。 */
     fun window(sections: List<ContactSection>, limit: Int): List<ContactSection> {
