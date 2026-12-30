@@ -6,6 +6,26 @@ The format is based on Keep a Changelog.
 
 ## [Unreleased]
 
+## [0.0.4] - 2026-12-31
+
+版本号升至 0.0.4（`VERSION_NAME=0.0.4`，`VERSION_CODE=4`）。
+
+### Added
+
+- 重复联系人增强：按号码相同、邮箱相同或同名同公司（均为非空）识别重复，自动忽略号码空格 / 横线 / 区号差异与邮箱大小写；存在传递关系时（如 A 与 B 同号、B 与 C 同邮箱）自动归为同一组并标注识别原因；合并页展示重复组数与人数摘要，支持单个合并与「一键合并全部」，均二次确认后按组分别经系统聚合例外合并。
+- 导入 vCard 去重选项：导入/导出页新增「导入时跳过重复联系人」开关（默认关闭，本机持久化）；开启后导入时跳过与已有联系人或文件内前序名片重复的名片，并汇总提示已导入、跳过重复与失败数量；全部为重复时不新增联系人也不重复加载列表。
+- 新增单测：`ContactGroupsTest` 扩充至 10 条（新增邮箱相同、同名同公司、传递合并、导入去重筛选与空名片保留等 4 条）；`ContactsViewModelTest` 扩充至 71 条（新增一键合并、无重复提示、导入去重与设置持久化 3 条）。
+
+### Changed
+
+- `DuplicateFinder` 改为统一 `identityTokens`（规范化号码、小写邮箱、非空姓名 + 公司）与并查集分组，新增 `partitionNewDrafts` 供导入去重复用；`DuplicateGroup` 新增 `reason` 字段。
+- `ContactsViewModel` 合并待确认状态改为多组 `pendingMergeGroups`，新增 `requestMergeAll()`；`ContactsUiState` 新增 `skipDuplicateOnImport`，导入结果 `ImportOutcome` 新增 `skipped`。
+- 管理页合并说明、空态文案、分组副标题（识别原因与证据）以及导入/导出页开关与规则说明同步更新。
+
+### Tests
+
+- `:app:testDebugUnitTest` 210 条单测全部通过（16 个测试文件，0 失败 / 0 跳过），`:app:assembleDebug` 与 `:app:ktlintCheck` 通过。
+
 ## [0.0.3] - 2026-12-31
 
 版本号升至 0.0.3（`VERSION_NAME=0.0.3`，`VERSION_CODE=3`）。
