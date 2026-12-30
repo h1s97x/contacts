@@ -66,6 +66,8 @@ data class ContactSummary(
     val city: String? = null,
     val jobTitle: String? = null,
     val accountLabel: String? = null,
+    val addresses: List<String> = emptyList(),
+    val note: String? = null,
 ) {
     val primaryPhone: String? get() = phones.firstOrNull()
 }

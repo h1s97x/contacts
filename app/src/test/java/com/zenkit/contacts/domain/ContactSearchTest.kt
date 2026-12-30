@@ -131,4 +131,85 @@ class ContactSearchTest {
         assertEquals(listOf("单田芳"), ContactSearch.filter(names, "shantianfang").map { it.displayName })
         assertEquals(listOf("乐乐"), ContactSearch.filter(names, "yueyue").map { it.displayName })
     }
+
+    @Test
+    fun companySubstringAndPinyinMatch() {
+        val contacts = listOf(
+            ContactSummary(id = 20, displayName = "赵六", company = "腾讯科技", jobTitle = "产品经理"),
+            ContactSummary(id = 21, displayName = "钱七", company = "Acme Studio", jobTitle = "Android 工程师"),
+        )
+        fun names(query: String): List<String> = ContactSearch.filter(contacts, query).map { it.displayName }
+
+        assertEquals(listOf("赵六"), names("腾讯"))
+        assertEquals(listOf("赵六"), names("科技"))
+        assertEquals(listOf("赵六"), names("tx"))
+        assertEquals(listOf("赵六"), names("txk"))
+        assertEquals(listOf("赵六"), names("tengxun"))
+        assertEquals(listOf("赵六"), names("tengxunk"))
+        assertEquals(listOf("钱七"), names("acme"))
+        assertEquals(listOf("钱七"), names("STUDIO"))
+        assertTrue(names("阿里").isEmpty())
+    }
+
+    @Test
+    fun jobTitleSubstringAndPinyinMatch() {
+        val contacts = listOf(
+            ContactSummary(id = 20, displayName = "赵六", company = "腾讯科技", jobTitle = "产品经理"),
+            ContactSummary(id = 21, displayName = "钱七", company = "Acme Studio", jobTitle = "Android 工程师"),
+        )
+        fun names(query: String): List<String> = ContactSearch.filter(contacts, query).map { it.displayName }
+
+        assertEquals(listOf("赵六"), names("产品"))
+        assertEquals(listOf("赵六"), names("产品经理"))
+        assertEquals(listOf("赵六"), names("cpjl"))
+        assertEquals(listOf("赵六"), names("jingli"))
+        assertEquals(listOf("钱七"), names("android"))
+        assertEquals(listOf("钱七"), names("工程师"))
+        assertEquals(listOf("钱七"), names("gcs"))
+        assertTrue(names("设计师").isEmpty())
+    }
+
+    @Test
+    fun addressAndNoteSubstringMatch() {
+        val contacts = listOf(
+            ContactSummary(
+                id = 30,
+                displayName = "孙八",
+                addresses = listOf("广东省深圳市南山区科技园"),
+                city = "深圳",
+                note = "大学室友，喜欢打羽毛球",
+            ),
+            ContactSummary(id = 31, displayName = "周九", addresses = listOf("北京市海淀区中关村"), note = "供应商联系人"),
+        )
+        fun names(query: String): List<String> = ContactSearch.filter(contacts, query).map { it.displayName }
+
+        assertEquals(listOf("孙八"), names("南山"))
+        assertEquals(listOf("孙八"), names("科技园"))
+        assertEquals(listOf("孙八"), names("深圳"))
+        assertEquals(listOf("周九"), names("海淀"))
+        assertEquals(listOf("孙八"), names("羽毛球"))
+        assertEquals(listOf("周九"), names("供应商"))
+        assertTrue(names("杭州").isEmpty())
+    }
+
+    @Test
+    fun multiTokenMatchesAcrossDifferentFields() {
+        val contacts = listOf(
+            ContactSummary(
+                id = 40,
+                displayName = "吴十",
+                phones = listOf("13700137000"),
+                company = "腾讯科技",
+                jobTitle = "产品经理",
+                addresses = listOf("广东省深圳市南山区"),
+                note = "大学室友",
+            ),
+        )
+        fun names(query: String): List<String> = ContactSearch.filter(contacts, query).map { it.displayName }
+
+        assertEquals(listOf("吴十"), names("腾讯 产品"))
+        assertEquals(listOf("吴十"), names("tx 137001"))
+        assertEquals(listOf("吴十"), names("南山 室友"))
+        assertTrue(names("腾讯 北京").isEmpty())
+    }
 }

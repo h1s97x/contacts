@@ -31,7 +31,7 @@ import com.zenkit.contacts.domain.validation.ContactValidator
 
 /**
  * 基于系统 `ContactsContract` 的联系人读写实现。
- * 读：3 次批量查询拼列表摘要；详情按联系人 id 查 Data 行。
+ * 读：多次批量查询拼列表摘要；详情按联系人 id 查 Data 行。
  * 写：ContentProviderOperation 批量提交，新建时在本地账号（ACCOUNT_TYPE/NAME 为 null）下建 RawContact。
  */
 class SystemContactsRepository(context: Context) : ContactsRepository {
@@ -92,12 +92,18 @@ class SystemContactsRepository(context: Context) : ContactsRepository {
             }
         }
 
-        // 城市：读取结构化地址的 CITY 列（读不到时保持 null，页面显示「未填写城市」）。
+        // 城市与完整地址：城市用于分组，地址用于搜索；兼取 FORMATTED_ADDRESS 并在缺失时拼接省市街道。
         val cityByContact = HashMap<Long, String>()
+        val addressesByContact = HashMap<Long, MutableList<String>>()
         runCatching {
             resolver.query(
                 Data.CONTENT_URI,
-                arrayOf(Data.CONTACT_ID, StructuredPostal.CITY),
+                arrayOf(
+                    Data.CONTACT_ID,
+                    StructuredPostal.CITY,
+                    StructuredPostal.FORMATTED_ADDRESS,
+                    StructuredPostal.STREET,
+                ),
                 "${Data.MIMETYPE}=?",
                 arrayOf(StructuredPostal.CONTENT_ITEM_TYPE),
                 "${Data.CONTACT_ID} ASC, ${Data._ID} ASC",
@@ -105,7 +111,31 @@ class SystemContactsRepository(context: Context) : ContactsRepository {
                 while (c.moveToNext()) {
                     val id = c.getLong(0)
                     val city = c.getString(1)?.trim().orEmpty()
+                    val formatted = c.getString(2)?.trim().orEmpty()
+                    val street = c.getString(3)?.trim().orEmpty()
                     if (city.isNotEmpty() && !cityByContact.containsKey(id)) cityByContact[id] = city
+                    val address = formatted.ifEmpty { street }
+                    if (address.isNotEmpty() && addressesByContact[id]?.contains(address) != true) {
+                        addressesByContact.getOrPut(id) { ArrayList() } += address
+                    }
+                }
+            }
+        }
+
+        // 备注：用于搜索。
+        val noteByContact = HashMap<Long, String>()
+        runCatching {
+            resolver.query(
+                Data.CONTENT_URI,
+                arrayOf(Data.CONTACT_ID, Note.NOTE),
+                "${Data.MIMETYPE}=?",
+                arrayOf(Note.CONTENT_ITEM_TYPE),
+                "${Data.CONTACT_ID} ASC, ${Data._ID} ASC",
+            )?.use { c ->
+                while (c.moveToNext()) {
+                    val id = c.getLong(0)
+                    val note = c.getString(1)?.trim().orEmpty()
+                    if (note.isNotEmpty() && !noteByContact.containsKey(id)) noteByContact[id] = note
                 }
             }
         }
@@ -171,6 +201,8 @@ class SystemContactsRepository(context: Context) : ContactsRepository {
                     city = cityByContact[id],
                     jobTitle = jobTitleByContact[id],
                     accountLabel = accountByContact[id],
+                    addresses = addressesByContact[id].orEmpty(),
+                    note = noteByContact[id],
                 )
             }
         }

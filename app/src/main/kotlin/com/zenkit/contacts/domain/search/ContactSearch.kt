@@ -5,8 +5,10 @@ import com.zenkit.contacts.domain.index.Pinyin
 import com.zenkit.contacts.domain.model.ContactSummary
 
 /**
- * 联系人搜索：空格分词后每个关键字都需命中（姓名子串 / 拼音 / 号码片段 / 邮箱子串）。
- * 拼音支持首字母（"zs"）、全拼（"zhangsan"）与二者混输（"zhangs"），并识别常见多音字。
+ * 联系人搜索：空格分词后每个关键字都需命中
+ * （姓名 / 公司 / 职位 / 地址 / 备注 / 邮箱子串，拼音，号码片段）。
+ * 拼音支持首字母（"zs"）、全拼（"zhangsan"）与二者混输（"zhangs"），并识别常见多音字；
+ * 姓名、公司与职位均可按拼音匹配。
  */
 object ContactSearch {
 
@@ -28,10 +30,16 @@ object ContactSearch {
         val token = rawToken.trim().lowercase()
         if (token.isEmpty()) return true
         val name = contact.displayName
+        val company = contact.company.orEmpty()
+        val jobTitle = contact.jobTitle.orEmpty()
         if (name.lowercase().contains(token)) return true
+        if (company.isNotEmpty() && company.lowercase().contains(token)) return true
+        if (jobTitle.isNotEmpty() && jobTitle.lowercase().contains(token)) return true
 
         if (token.all { it in 'a'..'z' }) {
             if (Pinyin.matchesLetters(name, token)) return true
+            if (company.isNotEmpty() && Pinyin.matchesLetters(company, token)) return true
+            if (jobTitle.isNotEmpty() && Pinyin.matchesLetters(jobTitle, token)) return true
         }
 
         if (token.all { it.isDigit() || it in "+-() " }) {
@@ -42,6 +50,9 @@ object ContactSearch {
             }
         }
 
+        if (contact.addresses.any { it.lowercase().contains(token) }) return true
+        if (contact.city?.lowercase()?.contains(token) == true) return true
+        if (contact.note?.lowercase()?.contains(token) == true) return true
         if (contact.emails.any { it.lowercase().contains(token) }) return true
         return false
     }
