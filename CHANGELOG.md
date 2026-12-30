@@ -6,6 +6,26 @@ The format is based on Keep a Changelog.
 
 ## [Unreleased]
 
+## [0.0.3] - 2026-12-31
+
+版本号升至 0.0.3（`VERSION_NAME=0.0.3`，`VERSION_CODE=3`）。
+
+### Added
+
+- 搜索增强：联系人搜索在姓名、号码片段与邮箱之外，新增公司、职位、地址、备注子串匹配；公司与职位同样支持拼音首字母、全拼与混输（可从任意字起始、识别常见多音字），空格分隔的多关键词可跨不同字段同时命中。
+- 拨号盘实时联想：输入号码片段（兼容 `+86` / `0086`）或拼音首字母 T9（2–9 键映射，同时覆盖英文名首字母）时，实时展示最多 4 位匹配联系人；按「号码完全一致 → 号码前缀 → 号码包含 → 拼音首字母前缀」排序，同分保持通讯录顺序；点按条目进入联系人详情，点拨打按钮直接经系统拨号界面拨出并收起拨号盘；无输入或仅 `*` / `#` 符号时不显示。
+- 新增 `domain/search/DialPadMatcher` 纯逻辑（`t9Code` 与 `match`）及 `ContactsUiState.dialPadMatches` 派生属性。
+- 新增单测：`DialPadMatcherTest` 6 条、`ContactSearchTest` 新增 4 条（公司 / 职位子串与拼音、地址 / 备注、跨字段多关键词）、`ContactsViewModelTest` 新增拨号盘联想 1 条。
+
+### Changed
+
+- `ContactSummary` 新增 `addresses` 与 `note` 字段；`SystemContactsRepository.loadSummaries()` 增加完整地址（读取 `FORMATTED_ADDRESS`，缺失时回退街道）与备注批量查询，读取失败保持容错降级。
+- 拨号盘底部弹层在输入区与数字键盘之间展示匹配联系人卡片（头像、姓名、格式化号码与拨打按钮），选中联系人或拨号后自动收起并清空输入。
+
+### Tests
+
+- `:app:testDebugUnitTest` 203 条单测全部通过（16 个测试文件，0 失败 / 0 跳过），`:app:assembleDebug` 与 `:app:ktlintCheck` 通过。
+
 ## [0.0.2] - 2026-12-30
 
 版本号升至 0.0.2（`VERSION_NAME=0.0.2`，`VERSION_CODE=2`）。
