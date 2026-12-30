@@ -1081,6 +1081,50 @@ class ContactsViewModelTest {
     }
 
     @Test
+    fun mergeAllDuplicatesRequestsConfirmAndMergesGroups() = runVm {
+        loadWith(
+            Contact(id = 1, name = "张三", phones = listOf(ContactPhone("13800138000")), company = "腾讯"),
+            Contact(id = 2, name = "张三", phones = listOf(ContactPhone("138-0013-8000")), company = "腾讯"),
+            Contact(id = 3, name = "李四", phones = listOf(ContactPhone("13900139000")), company = "阿里"),
+            Contact(id = 4, name = "李四", phones = listOf(ContactPhone("139-0013-9000")), company = "阿里"),
+        )
+        val groups = vm.state.value.duplicateGroups
+        assertEquals(2, groups.size)
+
+        vm.requestMergeAll()
+        val dialog = vm.state.value.confirm!!
+        assertEquals(ConfirmAction.MERGE_DUPLICATES, dialog.action)
+        assertEquals("一键合并全部重复联系人？", dialog.title)
+        assertTrue(dialog.message.contains("2 组"))
+        assertTrue(dialog.message.contains("4 位"))
+
+        vm.cancelDialog()
+        assertNull(vm.state.value.confirm)
+        assertTrue(repo.mergedGroups.isEmpty())
+
+        vm.requestMergeAll()
+        vm.confirmDialog()
+        advanceUntilIdle()
+        assertNull(vm.state.value.confirm)
+        assertFalse(vm.state.value.mergeBusy)
+        assertEquals(listOf(listOf(1L, 2L), listOf(3L, 4L)), repo.mergedGroups)
+        assertEquals("已合并 2 组重复联系人", messages().last())
+    }
+
+    @Test
+    fun mergeAllWithoutDuplicatesEmitsMessage() = runVm {
+        loadWith(
+            Contact(id = 1, name = "张三", phones = listOf(ContactPhone("13800138000"))),
+            Contact(id = 2, name = "李四", phones = listOf(ContactPhone("13900139000"))),
+        )
+        assertTrue(vm.state.value.duplicateGroups.isEmpty())
+        vm.requestMergeAll()
+        assertNull(vm.state.value.confirm)
+        assertTrue(repo.mergedGroups.isEmpty())
+        assertEquals("没有发现重复联系人", messages().last())
+    }
+
+    @Test
     fun simSubPageLoadsSimContactsFromRepository() = runVm {
         repo.simContacts = listOf(ContactSummary(id = 100, displayName = "SIM 联系人", phones = listOf("13600136000")))
         loadWith(Contact(id = 1, name = "张三"))

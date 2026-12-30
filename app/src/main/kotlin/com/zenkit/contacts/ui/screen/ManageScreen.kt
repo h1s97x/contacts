@@ -456,7 +456,7 @@ private fun SimContactRow(contact: ContactSummary, onClick: () -> Unit) {
 fun ManageMergeScreen(state: ContactsUiState, viewModel: ContactsViewModel) {
     val palette = LocalContactsPalette.current
     ManagePage(title = "合并重复联系人", onBack = viewModel::closeSubPage) {
-        NoteText("仅列出显示名相同且号码相同的重复联系人（自动忽略空格与区号差异）。合并由系统通讯录完成，可保留各方资料。")
+        NoteText("按号码相同、邮箱相同或同名同公司识别重复联系人（自动忽略空格、大小写与区号差异），存在传递关系时归为同一组。合并由系统通讯录完成，可保留各方资料；合并前会再次确认。")
         if (state.mergeBusy) {
             Row(
                 modifier = Modifier.padding(horizontal = 6.dp, vertical = 8.dp),
@@ -469,9 +469,34 @@ fun ManageMergeScreen(state: ContactsUiState, viewModel: ContactsViewModel) {
         }
         val groups = state.duplicateGroups
         if (groups.isEmpty()) {
-            SimpleEmptyHint("没有发现同名同号的重复联系人")
+            SimpleEmptyHint("没有发现重复联系人")
         } else {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                CardSurface {
+                    Column(
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+                    ) {
+                        Text(
+                            text = "共发现 ${groups.size} 组重复联系人",
+                            style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.SemiBold),
+                            color = palette.text,
+                        )
+                        Spacer(Modifier.height(4.dp))
+                        Text(
+                            text = "按号码、邮箱或同名同公司识别，合并前会再次确认",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = palette.muted,
+                        )
+                        Spacer(Modifier.height(10.dp))
+                        PillButton(
+                            label = "一键合并全部（${groups.size} 组）",
+                            primary = true,
+                            icon = AppIconKind.Merge,
+                            enabled = !state.mergeBusy,
+                            onClick = viewModel::requestMergeAll,
+                        )
+                    }
+                }
                 groups.forEach { group ->
                     CardSurface {
                         Column(
@@ -488,12 +513,24 @@ fun ManageMergeScreen(state: ContactsUiState, viewModel: ContactsViewModel) {
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis,
                                     )
-                                    val samplePhone = group.contacts.firstOrNull()?.primaryPhone ?: group.phoneKey
+                                    val sample = group.contacts.firstOrNull()
+                                    val samplePhone = sample?.primaryPhone?.takeIf { it.isNotBlank() } ?: group.phoneKey
+                                    val evidence = when {
+                                        samplePhone.isNotBlank() -> PhoneFormatter.format(samplePhone)
+                                        !sample?.emails?.firstOrNull().isNullOrBlank() -> sample?.emails?.firstOrNull().orEmpty()
+                                        !sample?.company.isNullOrBlank() -> sample?.company.orEmpty()
+                                        else -> ""
+                                    }
+                                    val subtitle = buildString {
+                                        append("${group.contacts.size} 位重复 · ${group.reason}")
+                                        if (evidence.isNotBlank()) append(" · $evidence")
+                                    }
                                     Text(
-                                        text = "${group.contacts.size} 位重复 · ${PhoneFormatter.format(samplePhone)}",
+                                        text = subtitle,
                                         style = MaterialTheme.typography.bodySmall,
                                         color = palette.muted,
                                         maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
                                     )
                                 }
                             }

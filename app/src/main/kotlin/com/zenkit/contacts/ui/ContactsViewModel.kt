@@ -65,7 +65,7 @@ class ContactsViewModel(
     private var detailJob: Job? = null
     private var callJob: Job? = null
     private var pendingExport: PendingExport? = null
-    private var pendingMergeIds: List<Long> = emptyList()
+    private var pendingMergeGroups: List<List<Long>> = emptyList()
     private var pendingExternalLink: String? = null
     private var ownerCardLoaded = false
 
@@ -876,19 +876,24 @@ class ContactsViewModel(
     // ---------- 工具 ----------
 
     private fun mergePending() {
-        val ids = pendingMergeIds
-        pendingMergeIds = emptyList()
-        if (ids.size < 2) {
+        val groups = pendingMergeGroups.filter { it.size >= 2 }
+        pendingMergeGroups = emptyList()
+        if (groups.isEmpty()) {
             _state.update { it.copy(confirm = null) }
             return
         }
         _state.update { it.copy(confirm = null, mergeBusy = true) }
         viewModelScope.launch {
-            val result = io { repository.mergeContacts(listOf(ids)) }
-            result.onSuccess {
+            val result = io { repository.mergeContacts(groups) }
+            result.onSuccess { merged ->
                 _state.update { it.copy(mergeBusy = false) }
-                _events.tryEmit(ContactsEvent.Message("已合并 ${ids.size} 位联系人"))
-                loadSummaries(showLoading = false)
+                val message = when {
+                    merged <= 0 -> "没有可合并的重复联系人"
+                    groups.size == 1 -> "已合并 ${groups.single().size} 位联系人"
+                    else -> "已合并 $merged 组重复联系人"
+                }
+                _events.tryEmit(ContactsEvent.Message(message))
+                if (merged > 0) loadSummaries(showLoading = false)
             }.onFailure { e ->
                 _state.update { it.copy(mergeBusy = false) }
                 _events.tryEmit(ContactsEvent.Message(errorMessage(e, "合并失败，请稍后重试")))
@@ -1178,14 +1183,37 @@ class ContactsViewModel(
 
     fun requestMerge(groupDisplayName: String, ids: List<Long>) {
         if (ids.size < 2 || _state.value.mergeBusy) return
-        pendingMergeIds = ids
+        pendingMergeGroups = listOf(ids)
         _state.update {
             it.copy(
                 confirm = ConfirmDialogState(
                     action = ConfirmAction.MERGE_DUPLICATES,
                     title = "合并重复联系人？",
-                    message = "将把「$groupDisplayName」的 ${ids.size} 位同名同号联系人合并为一位，合并后可在系统通讯录中查看完整资料。",
+                    message = "将把「$groupDisplayName」的 ${ids.size} 位重复联系人合并为一位，合并后可在系统通讯录中查看完整资料。",
                     confirmLabel = "合并",
+                ),
+            )
+        }
+    }
+
+    /** 一键合并当前检测到的全部重复分组（各组分别聚合）。 */
+    fun requestMergeAll() {
+        if (_state.value.mergeBusy) return
+        val groups = _state.value.duplicateGroups
+        if (groups.isEmpty()) {
+            _events.tryEmit(ContactsEvent.Message("没有发现重复联系人"))
+            return
+        }
+        val pending = groups.map { group -> group.contacts.map { it.id } }
+        pendingMergeGroups = pending
+        val totalContacts = pending.sumOf { it.size }
+        _state.update {
+            it.copy(
+                confirm = ConfirmDialogState(
+                    action = ConfirmAction.MERGE_DUPLICATES,
+                    title = "一键合并全部重复联系人？",
+                    message = "将把 ${groups.size} 组共 $totalContacts 位重复联系人按组分别合并为 ${groups.size} 位，合并后可在系统通讯录中查看完整资料。",
+                    confirmLabel = "全部合并",
                 ),
             )
         }
