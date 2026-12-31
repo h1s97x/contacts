@@ -1,6 +1,12 @@
 # 联系人 TODO
 
-版本保持 `0.0.5`（`VERSION_NAME=0.0.5`，`VERSION_CODE=5`）。竞品调研后续 P1（字段与 vCard 扩展、列表滑动快捷动作、收藏置顶）已落地，剩余条目为真机验证、后续候选与纯代码无法完成的事项。
+版本保持 `0.0.6`（`VERSION_NAME=0.0.6`，`VERSION_CODE=6`）。0.0.6 为 CI 与覆盖率工程铺设；竞品调研后续 P1（字段与 vCard 扩展、列表滑动快捷动作、收藏置顶）已落地，剩余条目为真机验证、后续候选与纯代码无法完成的事项。
+
+## 0.0.6（CI 与覆盖率铺设）
+
+- **已完成**：CNB `.cnb.yml` 增加 `main.pull_request` 的 `pull-request-check`，与 `main.push` 的 `build-and-test` 均运行 `:app:testDebugUnitTest`、`:app:assembleDebug`、`:app:ktlintCheck`、`:app:koverXmlReportDebug`、`:app:koverVerifyDebug`；`sync-to-github` 仍只在 `main.push` 执行且 PR 作业不引用密钥。`app/build.gradle.kts` 增加 Kover debug 变体验证规则（行覆盖率最低 26%，`minBound(26)`）；README 增加「CI 与覆盖率」说明，`docs/ENGINEERING.md` 更新到当前基线。
+- **静态验证**：JVM 单测 227 个全过（16 个测试类），`:app:testDebugUnitTest`、`:app:assembleDebug`、`:app:ktlintCheck`、`:app:koverXmlReportDebug`、`:app:koverVerifyDebug` 均通过；覆盖率（debug 变体，JVM 单测）：行 27.23%（2463 / 9046）、指令 26.46%（24823 / 93815）、分支 36.20%（1844 / 5094）、方法 39.12%（408 / 1043）、类 56.21%（95 / 169）；版本号 `0.0.6`（`VERSION_CODE=6`），未申请 `INTERNET` 权限，未引入新运行时依赖或第三方 SDK。
+- **未验证**：CNB 远端的 `main.push` 构建、`pull_request` 触发、Docker 构建 / Gradle 缓存与 GitHub 同步未在本机实测，仅验证了 `.cnb.yml` YAML 结构与本地等效 Gradle 命令。
 
 ## 已完成（纯代码可补）
 
